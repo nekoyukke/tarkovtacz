@@ -27,7 +27,7 @@
   "nbt": {
    "tarkovtacz": {
     "ammoType": "fmj",
-    "variant": "ss197sr"
+    "ammoTypeId": "ss197sr"
    }
   }
  },

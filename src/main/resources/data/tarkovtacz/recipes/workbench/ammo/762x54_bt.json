@@ -33,7 +33,7 @@
   "nbt": {
    "tarkovtacz": {
     "ammoType": "tracer",
-    "variant": "bt"
+    "ammoTypeId": "bt"
    }
   }
  },

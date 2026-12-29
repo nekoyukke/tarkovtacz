@@ -27,7 +27,7 @@
   "nbt": {
    "tarkovtacz": {
     "ammoType": "ap",
-    "variant": "m855a1"
+    "ammoTypeId": "m855a1"
    }
   }
  },

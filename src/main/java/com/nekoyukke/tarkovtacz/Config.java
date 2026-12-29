@@ -9,7 +9,7 @@ public final class Config {
     public static final ForgeConfigSpec.BooleanValue SECURE_POUCH_KEEP, DROP_OLD_MAG_IF_FULL, DISABLE_EXTENDED_MAG_ATTACHMENT, MAG_FALLBACK_LOOSE;
     public static final ForgeConfigSpec.DoubleValue JAM_BASE, JAM_CONDITION_FACTOR, JAM_HEAT_FACTOR, CONDITION_WEAR, HEAT_PER_SHOT;
     public static final ForgeConfigSpec.DoubleValue DMG_AP, DMG_HP, DMG_TRACER, DMG_SUBSONIC, DMG_CAP;
-    public static final ForgeConfigSpec.DoubleValue VARIANT_DAMAGE_MUL, PEN_CURVE_STEEPNESS, ARMOR_RATING_PER_POINT, MIN_PEN_FACTOR;
+    public static final ForgeConfigSpec.DoubleValue AMMO_DAMAGE_MUL, PEN_CURVE_STEEPNESS, ARMOR_RATING_PER_POINT, MIN_PEN_FACTOR, VELOCITY_FALLOFF;
     public static final ForgeConfigSpec.BooleanValue LEGACY_CRAFTING_RECIPES;
     public static final ForgeConfigSpec.IntValue PACK_TICKS_PER_ROUND, DROPPED_MAG_PICKUP_DELAY;
     public static final ForgeConfigSpec.DoubleValue FAST_RELOAD_FACTOR, DROPPED_MAG_CONDITION_DAMAGE;
@@ -40,8 +40,9 @@ public final class Config {
         DMG_TRACER = b.defineInRange("tracerMultiplier", 1.0, 0, 10);
         DMG_SUBSONIC = b.defineInRange("subsonicMultiplier", 0.85, 0, 10);
         DMG_CAP = b.defineInRange("finalDamageMultiplierCap", 3.0, 0.1, 100);
-        b.comment("Legacy generic multipliers above are kept for config compatibility; variant damage in ammo_variants.json drives damage now.");
-        VARIANT_DAMAGE_MUL = b.comment("Global multiplier on variant damage values from ammo_variants.json.").defineInRange("variantDamageMultiplier", 1.0, 0, 10);
+        b.comment("Legacy generic multipliers above are kept for config compatibility; ammo type damage in ammo_types.json drives damage now.");
+        AMMO_DAMAGE_MUL = b.comment("Global multiplier on ammo type damage values from ammo_types.json.").defineInRange("variantDamageMultiplier", 1.0, 0, 10);
+        VELOCITY_FALLOFF = b.comment("Distance falloff strength from muzzle velocity (ammo_types.json velocity). 0 disables; faster rounds keep damage farther.").defineInRange("velocityFalloffStrength", 1.0, 0, 10);
         PEN_CURVE_STEEPNESS = b.comment("Penetration curve steepness: smaller = sharper threshold at penetration == armor rating.").defineInRange("penetrationCurveSteepness", 8.0, 0.5, 50);
         ARMOR_RATING_PER_POINT = b.comment("Vanilla armor points -> Tarkov-scale armor rating (diamond 20 -> 50 at 2.5).").defineInRange("armorRatingPerPoint", 2.5, 0, 10);
         MIN_PEN_FACTOR = b.comment("Minimum fraction of damage through armor even when penetration is far below armor rating.").defineInRange("minPenetrationFactor", 0.05, 0, 1);

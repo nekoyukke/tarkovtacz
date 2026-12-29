@@ -21,7 +21,7 @@
   "nbt": {
    "tarkovtacz": {
     "ammoType": "subsonic",
-    "variant": "whisper"
+    "ammoTypeId": "whisper"
    }
   }
  },

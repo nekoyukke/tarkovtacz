@@ -22,7 +22,7 @@
  "tooltip.tarkovtacz.condition": "Condition: %s",
  "tooltip.tarkovtacz.mag_use": "Hold right-click: pack / Shift+right-click: unload",
  "tooltip.tarkovtacz.cleaning_kit": "Use with gun in other hand: +30 condition",
- "tooltip.tarkovtacz.ammo_kit": "Use with ammo in other hand: convert whole stack to %s",
+ "tooltip.tarkovtacz.ammo_kit": "Use with ammo in other hand: convert up to one workbench batch to %s",
  "tooltip.tarkovtacz.ammo_type": "Bullet head: %s",
  "tooltip.tarkovtacz.feed_family": "Feed: %s / Family: %s",
  "tooltip.tarkovtacz.jammed": "Jammed: %s (U to clear)",
@@ -46,11 +46,11 @@
  "item.tarkovtacz.blank_magazine": "Blank Magazine Frame",
  "tooltip.tarkovtacz.blank_magazine": "Make at the Gun Smith Table; craft with 1 round to make an empty magazine of that caliber's family",
  "msg.tarkovtacz.fast_reload": "Fast reload: old magazine dropped",
- "tooltip.tarkovtacz.ammo_variant": "Ammo: %s",
- "tooltip.tarkovtacz.ammo_stats": "Penetration %s / Damage x%s%s%s",
+ "tooltip.tarkovtacz.ammo_stats": "Penetration %s / Damage x%s / Velocity %s m/s%s%s",
  "msg.tarkovtacz.no_better_magazine": "No fuller magazine",
  "msg.tarkovtacz.mag_checking": "Checking magazine...",
  "msg.tarkovtacz.no_such_type": "No %s round for this caliber",
  "msg.tarkovtacz.mag_over_capacity": "Magazine capacity exceeds cap %s",
- "msg.tarkovtacz.no_space_old_mag": "No room to return old magazine (swap aborted)"
+ "msg.tarkovtacz.no_space_old_mag": "No room to return old magazine (swap aborted)",
+ "tooltip.tarkovtacz.ammo_type_name": "Ammo: %s"
 }

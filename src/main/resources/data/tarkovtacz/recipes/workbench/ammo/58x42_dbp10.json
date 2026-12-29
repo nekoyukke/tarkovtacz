@@ -27,7 +27,7 @@
   "nbt": {
    "tarkovtacz": {
     "ammoType": "ap",
-    "variant": "dbp10"
+    "ammoTypeId": "dbp10"
    }
   }
  },

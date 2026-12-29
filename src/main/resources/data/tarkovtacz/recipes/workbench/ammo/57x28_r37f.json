@@ -27,7 +27,7 @@
   "nbt": {
    "tarkovtacz": {
     "ammoType": "hp",
-    "variant": "r37f"
+    "ammoTypeId": "r37f"
    }
   }
  },

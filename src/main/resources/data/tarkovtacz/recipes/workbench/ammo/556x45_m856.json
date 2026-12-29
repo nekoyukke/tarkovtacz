@@ -21,7 +21,7 @@
   "nbt": {
    "tarkovtacz": {
     "ammoType": "tracer",
-    "variant": "m856"
+    "ammoTypeId": "m856"
    }
   }
  },

@@ -138,85 +138,85 @@ class LogicTest {
                         backpack.substring(backpack.indexOf("\"pattern\""), backpack.indexOf("\"key\"")));
     }
 
-    // ---------- v1.1.0 ammo variants ----------
+    // ---------- ammo types (v1.2.0: defined directly under caliber) ----------
     private static void loadDefaults() {
         String json;
         try { json = java.nio.file.Files.readString(
-            java.nio.file.Path.of("src/main/resources/assets/tarkovtacz/ammo_variants_default.json")); }
+            java.nio.file.Path.of("src/main/resources/assets/tarkovtacz/ammo_types_default.json")); }
         catch (Exception e) { throw new RuntimeException(e); }
-        assertNull(AmmoVariants.replaceFromJson(json));
+        assertNull(AmmoTypes.replaceFromJson(json));
     }
-    @Test void variantResolutionAndAliases() {
+    @Test void ammoTypeResolutionAndAliases() {
         loadDefaults();
-        assertEquals("M855A1", AmmoVariants.resolve("tacz:556x45", "m855a1", AmmoType.AP).name());
-        assertEquals("M856", AmmoVariants.resolve("pack:5_56x45", "m856", AmmoType.TRACER).name());
-        assertTrue(AmmoVariants.resolve("tacz:556x45", "m856", AmmoType.TRACER).tracer());
+        assertEquals("M855A1", AmmoTypes.resolve("tacz:556x45", "m855a1", AmmoType.AP).name());
+        assertEquals("M856", AmmoTypes.resolve("pack:5_56x45", "m856", AmmoType.TRACER).name());
+        assertTrue(AmmoTypes.resolve("tacz:556x45", "m856", AmmoType.TRACER).tracer());
         // caliber aliases: 9mm == 9x19, 308 == 762x51
-        assertEquals("PBP gzh", AmmoVariants.resolve("tacz:9mm", "pbp", AmmoType.AP).name());
-        assertEquals("M61", AmmoVariants.resolve("tacz:308", "m61", AmmoType.AP).name());
+        assertEquals("PBP gzh", AmmoTypes.resolve("tacz:9mm", "pbp", AmmoType.AP).name());
+        assertEquals("M61", AmmoTypes.resolve("tacz:308", "m61", AmmoType.AP).name());
         // unknown caliber -> generic five
-        assertEquals(5, AmmoVariants.variantsFor("pack:weirdcal").size());
-        assertEquals("AP", AmmoVariants.resolve("pack:weirdcal", "ap", AmmoType.AP).name());
+        assertEquals(5, AmmoTypes.typesFor("pack:weirdcal").size());
+        assertEquals("AP", AmmoTypes.resolve("pack:weirdcal", "ap", AmmoType.AP).name());
     }
-    @Test void variantLegacyMigration() {
+    @Test void ammoTypeLegacyMigration() {
         loadDefaults();
         // old generic-only ammo / queue entries map to the representative variant
-        assertEquals("m855a1", AmmoVariants.representative("tacz:556x45", AmmoType.AP).id());
-        assertEquals("m855", AmmoVariants.representative("tacz:556x45", AmmoType.FMJ).id());
+        assertEquals("m855a1", AmmoTypes.representative("tacz:556x45", AmmoType.AP).id());
+        assertEquals("m855", AmmoTypes.representative("tacz:556x45", AmmoType.FMJ).id());
         var legacy = GunState.Round.decode("tacz:556x45|ap");
-        assertEquals("m855a1", legacy.variant().id());
+        assertEquals("m855a1", legacy.def().id());
         var modern = GunState.Round.decode("tacz:556x45|ap|m995");
-        assertEquals("m995", modern.variant().id());
+        assertEquals("m995", modern.def().id());
         assertEquals("tacz:556x45|ap|m995", modern.encode());
     }
-    @Test void variantPenetrationOrdering556() {
+    @Test void ammoTypePenetrationOrdering556() {
         loadDefaults();
-        double m856 = AmmoVariants.resolve("tacz:556x45", "m856", AmmoType.TRACER).penetration();
-        double m855 = AmmoVariants.resolve("tacz:556x45", "m855", AmmoType.FMJ).penetration();
-        double m856a1 = AmmoVariants.resolve("tacz:556x45", "m856a1", AmmoType.TRACER).penetration();
-        double m855a1 = AmmoVariants.resolve("tacz:556x45", "m855a1", AmmoType.AP).penetration();
-        double m995 = AmmoVariants.resolve("tacz:556x45", "m995", AmmoType.AP).penetration();
+        double m856 = AmmoTypes.resolve("tacz:556x45", "m856", AmmoType.TRACER).penetration();
+        double m855 = AmmoTypes.resolve("tacz:556x45", "m855", AmmoType.FMJ).penetration();
+        double m856a1 = AmmoTypes.resolve("tacz:556x45", "m856a1", AmmoType.TRACER).penetration();
+        double m855a1 = AmmoTypes.resolve("tacz:556x45", "m855a1", AmmoType.AP).penetration();
+        double m995 = AmmoTypes.resolve("tacz:556x45", "m995", AmmoType.AP).penetration();
         assertTrue(m856 < m855 && m855 < m856a1 && m856a1 < m855a1 && m855a1 < m995);
     }
-    @Test void variantConfigParseAndBadJsonKeepsOld() {
+    @Test void ammoTypeConfigParseAndBadJsonKeepsOld() {
         loadDefaults();
-        int before = AmmoVariants.all().size();
-        assertNotNull(AmmoVariants.replaceFromJson("{not json"));
-        assertEquals(before, AmmoVariants.all().size());
-        assertNotNull(AmmoVariants.replaceFromJson("{\"variants\":[]}"));
-        assertEquals(before, AmmoVariants.all().size());
+        int before = AmmoTypes.all().size();
+        assertNotNull(AmmoTypes.replaceFromJson("{not json"));
+        assertEquals(before, AmmoTypes.all().size());
+        assertNotNull(AmmoTypes.replaceFromJson("{\"variants\":[]}"));
+        assertEquals(before, AmmoTypes.all().size());
         // custom definition replaces the table
         String custom = "{\"variants\":[{\"caliber\":\"556x45\",\"id\":\"test\",\"name\":\"Test\","
             + "\"penetration\":99,\"damage\":2.0,\"type\":\"ap\"}]}";
-        assertNull(AmmoVariants.replaceFromJson(custom));
-        assertEquals(99, AmmoVariants.resolve("tacz:556x45", "test", AmmoType.AP).penetration());
+        assertNull(AmmoTypes.replaceFromJson(custom));
+        assertEquals(99, AmmoTypes.resolve("tacz:556x45", "test", AmmoType.AP).penetration());
         loadDefaults();
     }
     @Test void penetrationCurveMonotonic() {
         // more penetration -> more damage through; more armor -> less
         double prev = -1;
         for (double pen = 0; pen <= 80; pen += 10) {
-            double f = AmmoVariants.penFactor(pen, 40, 8, 0.05);
+            double f = AmmoTypes.penFactor(pen, 40, 8, 0.05);
             assertTrue(f > prev, "pen " + pen);
             prev = f;
         }
         prev = 2;
         for (double armor = 0; armor <= 60; armor += 10) {
-            double f = AmmoVariants.penFactor(40, armor, 8, 0.05);
+            double f = AmmoTypes.penFactor(40, armor, 8, 0.05);
             assertTrue(f < prev, "armor " + armor);
             prev = f;
         }
-        assertEquals(1.0, AmmoVariants.penFactor(10, 0, 8, 0.05)); // no armor
-        double atThreshold = AmmoVariants.penFactor(40, 40, 8, 0.05);
+        assertEquals(1.0, AmmoTypes.penFactor(10, 0, 8, 0.05)); // no armor
+        double atThreshold = AmmoTypes.penFactor(40, 40, 8, 0.05);
         assertTrue(atThreshold > 0.4 && atThreshold < 0.65); // ~half at pen == rating
-        assertTrue(AmmoVariants.penFactor(5, 60, 8, 0.05) >= 0.05);
-        assertTrue(AmmoVariants.penFactor(80, 20, 8, 0.05) > 0.95);
+        assertTrue(AmmoTypes.penFactor(5, 60, 8, 0.05) >= 0.05);
+        assertTrue(AmmoTypes.penFactor(80, 20, 8, 0.05) > 0.95);
     }
     @Test void productionCountByTier() {
-        assertEquals(45, AmmoVariants.productionCount(45, 1));
-        assertTrue(AmmoVariants.productionCount(45, 5) < AmmoVariants.productionCount(45, 3));
-        assertTrue(AmmoVariants.productionCount(45, 3) < AmmoVariants.productionCount(45, 1));
-        assertEquals(1, AmmoVariants.productionCount(3, 5));
+        assertEquals(45, AmmoTypes.productionCount(45, 1));
+        assertTrue(AmmoTypes.productionCount(45, 5) < AmmoTypes.productionCount(45, 3));
+        assertTrue(AmmoTypes.productionCount(45, 3) < AmmoTypes.productionCount(45, 1));
+        assertEquals(1, AmmoTypes.productionCount(3, 5));
     }
 
     @Test void familyRegressions110() {
@@ -228,11 +228,11 @@ class LogicTest {
         assertEquals("ak762", FamilyTable.estimate("rpk", "tacz:762x39").family());
         assertEquals(30, FamilyTable.defaultCap("generic_tacz_9mm"));
     }
-    @Test void variantNaNClamped() {
+    @Test void ammoTypeNaNClamped() {
         String custom = "{\"variants\":[{\"caliber\":\"556x45\",\"id\":\"nan\",\"name\":\"NaN\","
             + "\"penetration\":\"NaN\",\"damage\":\"NaN\",\"type\":\"ap\"}]}";
-        assertNull(AmmoVariants.replaceFromJson(custom));
-        var v = AmmoVariants.resolve("tacz:556x45", "nan", AmmoType.AP);
+        assertNull(AmmoTypes.replaceFromJson(custom));
+        var v = AmmoTypes.resolve("tacz:556x45", "nan", AmmoType.AP);
         assertFalse(Double.isNaN(v.damage()));
         assertFalse(Double.isNaN(v.penetration()));
         loadDefaults();
@@ -254,38 +254,38 @@ class LogicTest {
     @Test void missingGenericTypeIsNullNotAnotherType() {
         loadDefaults();
         // 5.56 has no subsonic, 9x19 has no tracer: conversion must fail, not become HP/RIP
-        assertNull(AmmoVariants.representativeOrNull("tacz:556x45", AmmoType.SUBSONIC));
-        assertNull(AmmoVariants.representativeOrNull("tacz:9mm", AmmoType.TRACER));
-        assertEquals("m855a1", AmmoVariants.representativeOrNull("tacz:556x45", AmmoType.AP).id());
+        assertNull(AmmoTypes.representativeOrNull("tacz:556x45", AmmoType.SUBSONIC));
+        assertNull(AmmoTypes.representativeOrNull("tacz:9mm", AmmoType.TRACER));
+        assertEquals("m855a1", AmmoTypes.representativeOrNull("tacz:556x45", AmmoType.AP).id());
         // safe fallback for display/migration is FMJ representative, never list head (Warmageddon)
-        assertEquals("m855", AmmoVariants.representative("tacz:556x45", AmmoType.SUBSONIC).id());
-        assertEquals("pst", AmmoVariants.representative("tacz:9mm", AmmoType.TRACER).id());
+        assertEquals("m855", AmmoTypes.representative("tacz:556x45", AmmoType.SUBSONIC).id());
+        assertEquals("pst", AmmoTypes.representative("tacz:9mm", AmmoType.TRACER).id());
     }
-    @Test void variantDefinitionLimits() {
+    @Test void ammoTypeDefinitionLimits() {
         loadDefaults();
-        int before = AmmoVariants.all().size();
+        int before = AmmoTypes.all().size();
         StringBuilder big = new StringBuilder("{\"variants\":[");
-        for (int i = 0; i < AmmoVariants.MAX_VARIANTS + 1; i++) {
+        for (int i = 0; i < AmmoTypes.MAX_TYPES + 1; i++) {
             if (i > 0) big.append(',');
             big.append("{\"caliber\":\"556x45\",\"id\":\"v").append(i).append("\"}");
         }
         big.append("]}");
-        assertNotNull(AmmoVariants.replaceFromJson(big.toString()));
-        assertEquals(before, AmmoVariants.all().size());
+        assertNotNull(AmmoTypes.replaceFromJson(big.toString()));
+        assertEquals(before, AmmoTypes.all().size());
         String huge = "{\"variants\":[{\"caliber\":\"556x45\",\"id\":\"x\",\"name\":\""
-            + "a".repeat(AmmoVariants.MAX_JSON_BYTES) + "\"}]}";
-        assertNotNull(AmmoVariants.replaceFromJson(huge));
-        assertEquals(before, AmmoVariants.all().size());
+            + "a".repeat(AmmoTypes.MAX_JSON_BYTES) + "\"}]}";
+        assertNotNull(AmmoTypes.replaceFromJson(huge));
+        assertEquals(before, AmmoTypes.all().size());
         loadDefaults();
     }
-    @Test void serverVariantsRestoreLocal() {
+    @Test void serverTypesRestoreLocal() {
         loadDefaults();
-        int local = AmmoVariants.all().size();
+        int local = AmmoTypes.all().size();
         String custom = "{\"variants\":[{\"caliber\":\"556x45\",\"id\":\"srv\",\"name\":\"Srv\"}]}";
-        assertNull(AmmoVariants.applyServerJson(custom));
-        assertEquals(1, AmmoVariants.all().size());
-        AmmoVariants.restoreLocal();
-        assertEquals(local, AmmoVariants.all().size());
+        assertNull(AmmoTypes.applyServerJson(custom));
+        assertEquals(1, AmmoTypes.all().size());
+        AmmoTypes.restoreLocal();
+        assertEquals(local, AmmoTypes.all().size());
     }
     @Test void familyCaliberNeedle762() {
         // 7.62x51 AK-pattern guns must not be ak762; bare 762 still counts as x39
@@ -317,5 +317,130 @@ class LogicTest {
             var r = fixed.get(i);
             if (r != null) assertTrue(GridMath.canPlace(10, 7, fixed, r, i));
         }
+    }
+
+    // ---------- v1.2.0: cost from base recipe, velocity, glow, migration ----------
+    @Test void costFromBaseRecipeScaledByTier() {
+        loadDefaults();
+        // 5.56 base = TaCZ existing recipe: 15 copper + 3 gunpowder -> 45
+        var base = AmmoTypes.baseCostFor("tacz:556x45");
+        assertEquals(45, base.count());
+        assertEquals(15, base.materials().get(0).count());
+        var m855 = AmmoTypes.resolve("tacz:556x45", "m855", AmmoType.FMJ);
+        var m995 = AmmoTypes.resolve("tacz:556x45", "m995", AmmoType.AP);
+        var cost855 = AmmoTypes.costFor(m855);
+        var cost995 = AmmoTypes.costFor(m995);
+        assertEquals(AmmoTypes.productionCount(45, m855.costTier()), cost855.count());
+        assertTrue(cost995.count() < cost855.count()); // higher tier: fewer rounds
+        assertTrue(cost995.materials().size() > cost855.materials().size()); // + penetrator materials
+        assertTrue(cost995.materials().stream().anyMatch(m -> m.id().equals("forge:ingots/iron")));
+        // kit converts at most one batch: no 64-round M995 from one cheap kit
+        assertEquals(cost995.count(), AmmoTypes.kitConvertLimit(m995));
+        assertTrue(AmmoTypes.kitConvertLimit(m995) < 64);
+        // unknown caliber: default base cost fallback
+        assertEquals(AmmoTypes.DEFAULT_BASE_COST, AmmoTypes.baseCostFor("pack:weirdcal"));
+        // config baseCost override is honored
+        String custom = "{\"calibers\":{\"556x45\":{\"label\":\"5.56\","
+            + "\"baseCost\":{\"count\":10,\"materials\":[{\"item\":\"minecraft:iron_ingot\",\"count\":1}]},"
+            + "\"types\":[{\"id\":\"x\",\"name\":\"X\",\"penetration\":30,\"damage\":1,\"type\":\"fmj\",\"costTier\":1}]}}}";
+        assertNull(AmmoTypes.replaceFromJson(custom));
+        assertEquals(10, AmmoTypes.baseCostFor("tacz:556x45").count());
+        assertEquals("minecraft:iron_ingot", AmmoTypes.baseCostFor("tacz:556x45").materials().get(0).id());
+        assertFalse(AmmoTypes.baseCostFor("tacz:556x45").materials().get(0).tag());
+        loadDefaults();
+    }
+    @Test void legacyVariantsJsonMigrates() {
+        // old ammo_variants.json format parses and re-serializes to calibers format
+        String legacy = "{\"version\":1,\"variants\":[{\"caliber\":\"556x45\",\"caliberLabel\":\"5.56x45mm\","
+            + "\"id\":\"m855a1\",\"name\":\"M855A1\",\"penetration\":44,\"damage\":0.95,\"type\":\"ap\","
+            + "\"tracer\":false,\"subsonic\":false,\"jamMultiplier\":1.1,\"costTier\":3,\"representative\":true}]}";
+        assertNull(AmmoTypes.replaceFromJson(legacy));
+        var def = AmmoTypes.resolve("tacz:556x45", "m855a1", AmmoType.AP);
+        assertEquals(44, def.penetration());
+        assertTrue(def.velocity() > 0); // velocity default filled
+        String migrated = AmmoTypes.sourceJson();
+        assertTrue(migrated.contains("\"calibers\""));
+        assertTrue(migrated.contains("\"m855a1\""));
+        assertTrue(migrated.contains("\"glowColor\""));
+        // migrated JSON round-trips
+        assertNull(AmmoTypes.replaceFromJson(migrated));
+        assertEquals("M855A1", AmmoTypes.resolve("tacz:556x45", "m855a1", AmmoType.AP).name());
+        loadDefaults();
+    }
+    @Test void velocityDefaultsAndFalloffMonotonic() {
+        loadDefaults();
+        assertEquals(920, AmmoTypes.resolve("tacz:556x45", "m855", AmmoType.FMJ).velocity(), 0.01);
+        assertTrue(AmmoTypes.resolve("tacz:556x45", "m995", AmmoType.AP).velocity()
+                 > AmmoTypes.resolve("tacz:556x45", "m855", AmmoType.FMJ).velocity());
+        assertTrue(AmmoTypes.resolve("tacz:545x39", "us", AmmoType.SUBSONIC).velocity() < 340);
+        // faster round keeps more damage at distance; farther = less; strength 0 disables
+        double prev = 2;
+        for (double d = 0; d <= 200; d += 25) {
+            double f = AmmoTypes.velocityFactor(d, 920, 1.0);
+            assertTrue(f < prev || d == 0, "distance " + d);
+            prev = f;
+        }
+        assertTrue(AmmoTypes.velocityFactor(100, 920, 1.0) > AmmoTypes.velocityFactor(100, 300, 1.0));
+        assertEquals(1.0, AmmoTypes.velocityFactor(100, 300, 0));
+        assertEquals(1.0, AmmoTypes.velocityFactor(0, 300, 1.0));
+        assertFalse(Double.isNaN(AmmoTypes.velocityFactor(100, Double.NaN, 1.0)));
+    }
+    @Test void glowColorRgbFormsAndFallback() {
+        loadDefaults();
+        var m856 = AmmoTypes.resolve("tacz:556x45", "m856", AmmoType.TRACER);
+        assertEquals("#FF3B30", m856.glowColorHex()); // NATO red, written as RGB hex
+        assertEquals(1, m856.glowEvery());
+        assertTrue(m856.hitGlow());
+        var bt = AmmoTypes.resolve("tacz:545x39", "bt", AmmoType.TRACER);
+        assertEquals("#3DFF57", bt.glowColorHex()); // Russian green
+        var m855 = AmmoTypes.resolve("tacz:556x45", "m855", AmmoType.FMJ);
+        assertEquals(0, m855.glowEvery()); // non-tracer does not glow by default
+        // hex string, bare hex, [r,g,b] array, invalid -> fallback, never throws
+        String custom = "{\"calibers\":{\"556x45\":{\"types\":["
+            + "{\"id\":\"a\",\"name\":\"A\",\"type\":\"tracer\",\"glowColor\":\"#00FF00\",\"glowEvery\":3,\"glowIntensity\":1.5},"
+            + "{\"id\":\"b\",\"name\":\"B\",\"type\":\"tracer\",\"glowColor\":[10,20,30]},"
+            + "{\"id\":\"c\",\"name\":\"C\",\"type\":\"tracer\",\"glowColor\":\"not-a-color\"},"
+            + "{\"id\":\"d\",\"name\":\"D\",\"type\":\"tracer\",\"glowColor\":[999,-5,0]}"
+            + "]}}}";
+        assertNull(AmmoTypes.replaceFromJson(custom));
+        assertEquals(0x00FF00, AmmoTypes.resolve("tacz:556x45", "a", AmmoType.TRACER).glowColor());
+        assertEquals(3, AmmoTypes.resolve("tacz:556x45", "a", AmmoType.TRACER).glowEvery());
+        assertEquals(1.5, AmmoTypes.resolve("tacz:556x45", "a", AmmoType.TRACER).glowIntensity(), 0.01);
+        assertEquals((10 << 16) | (20 << 8) | 30, AmmoTypes.resolve("tacz:556x45", "b", AmmoType.TRACER).glowColor());
+        assertEquals(0xFF3B30, AmmoTypes.resolve("tacz:556x45", "c", AmmoType.TRACER).glowColor()); // fallback
+        assertEquals(0xFF0000, AmmoTypes.resolve("tacz:556x45", "d", AmmoType.TRACER).glowColor()); // clamped
+        // serialized back as RGB hex
+        assertTrue(AmmoTypes.sourceJson().contains("#00FF00"));
+        loadDefaults();
+    }
+    @Test void magFrameFamilyAlignment() {
+        assertEquals("stanag", MagCraftRecipe.familyForCaliber("tacz:300blk"));
+        assertEquals("stanag", MagCraftRecipe.familyForCaliber("tacz:556x45"));
+        assertEquals("mp7", MagCraftRecipe.familyForCaliber("tacz:46x30"));
+        assertEquals("deagle", MagCraftRecipe.familyForCaliber("tacz:50ae"));
+        assertEquals("sr25", MagCraftRecipe.familyForCaliber("tacz:68x51fury"));
+        assertEquals("mp5", MagCraftRecipe.familyForCaliber("tacz:9mm"));
+        assertEquals("glock", MagCraftRecipe.familyForCaliber("tacz:9mm", 2));
+        assertEquals("m1911", MagCraftRecipe.familyForCaliber("tacz:45acp"));
+        assertEquals("ump", MagCraftRecipe.familyForCaliber("tacz:45acp", 2));
+        // unknown caliber: same generic family the gun-side estimator assigns
+        assertEquals(FamilyTable.estimate("weirdgun", "pack:58x42").family(),
+                     MagCraftRecipe.familyForCaliber("pack:58x42"));
+        assertEquals(FamilyTable.estimate("weirdgun", "tacz:338").family(),
+                     MagCraftRecipe.familyForCaliber("tacz:338"));
+    }
+
+    @Test void legacyConfigFileMigratesOnDisk() throws Exception {
+        var dir = java.nio.file.Files.createTempDirectory("tarkovtacz-migrate");
+        java.nio.file.Files.writeString(dir.resolve("ammo_variants.json"),
+            "{\"version\":1,\"variants\":[{\"caliber\":\"556x45\",\"id\":\"m855\",\"name\":\"M855\","
+            + "\"penetration\":31,\"damage\":1.0,\"type\":\"fmj\",\"representative\":true}]}");
+        assertNull(AmmoTypes.loadFromFile(dir.resolve("ammo_types.json")));
+        assertTrue(java.nio.file.Files.exists(dir.resolve("ammo_types.json")));
+        String written = java.nio.file.Files.readString(dir.resolve("ammo_types.json"));
+        assertTrue(written.contains("\"calibers\""));
+        assertTrue(written.contains("\"m855\""));
+        assertEquals("M855", AmmoTypes.resolve("tacz:556x45", "m855", AmmoType.FMJ).name());
+        loadDefaults();
     }
 }

@@ -27,7 +27,7 @@
   "nbt": {
    "tarkovtacz": {
     "ammoType": "hp",
-    "variant": "ultra_nosler"
+    "ammoTypeId": "ultra_nosler"
    }
   }
  },

@@ -8,9 +8,9 @@
   },
   {
    "item": {
-    "item": "minecraft:iron_nugget"
+    "tag": "forge:ingots/iron"
    },
-   "count": 1
+   "count": 2
   }
  ],
  "result": {
@@ -18,7 +18,7 @@
   "group": "ifp_rifle_cartridges",
   "item": {
    "item": "tarkovtacz:ammo_kit_ap",
-   "count": 2,
+   "count": 1,
    "nbt": "{}"
   }
  },

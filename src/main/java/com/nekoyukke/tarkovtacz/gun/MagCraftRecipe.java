@@ -14,29 +14,48 @@ import net.minecraft.world.level.Level;
 import org.jetbrains.annotations.Nullable;
 import java.util.Locale;
 
-/** Blank magazine frame + 1 round of a caliber -> empty magazine of that caliber's default family. */
+/** Blank magazine frame(s) + 1 round of a caliber -> empty magazine of that caliber's default family. */
 public class MagCraftRecipe extends ShapelessRecipe {
     public MagCraftRecipe(ResourceLocation id, String group, CraftingBookCategory cat, ItemStack result,
                           net.minecraft.core.NonNullList<Ingredient> ingredients) {
         super(id, group, cat, result, ingredients);
     }
+    /** Default magazine family for a caliber, aligned with the gun-side
+     *  FamilyTable estimation and the workbench magazine recipes. Calibers
+     *  with no dedicated magwell fall back to the same generic family the
+     *  gun-side estimator gives unknown guns of that caliber, so the result
+     *  is always usable. */
     public static String familyForCaliber(String ammoId) {
-        String cal = ammoId == null ? "" : ammoId.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
-        if (cal.contains("556")) return "stanag";
-        if (cal.contains("762x39")) return "ak762";
-        if (cal.contains("545")) return "ak545";
-        if (cal.contains("308") || cal.contains("762x51")) return "sr25";
-        if (cal.contains("762x54")) return "svd";
-        if (cal.contains("9x39")) return "vss";
-        if (cal.contains("57x28")) return "p90";
-        if (cal.contains("9mm") || cal.contains("9x19")) return "mp5";
-        if (cal.contains("45acp") || cal.contains("45")) return "m1911";
-        return FamilyTable.genericFamily(ammoId);
+        String cal = AmmoTypes.canonicalCaliber(ammoId);
+        return switch (cal) {
+            case "556x45", "300blk" -> "stanag";       // .300 BLK uses STANAG mags
+            case "762x39" -> "ak762";
+            case "545x39" -> "ak545";
+            case "762x51", "68x51" -> "sr25";           // .308 / 6.8 Spear magwell
+            case "762x54" -> "svd";
+            case "9x39" -> "vss";
+            case "57x28" -> "p90";
+            case "46x30" -> "mp7";
+            case "9x19" -> "mp5";
+            case "45acp" -> "m1911";
+            case "50ae" -> "deagle";
+            default -> FamilyTable.genericFamily(ammoId);
+        };
+    }
+    /** Two-frame variant for calibers shared by two common magwells:
+     *  9x19 with 2 frames -> glock (1 frame -> mp5),
+     *  .45 ACP with 2 frames -> ump (1 frame -> m1911). */
+    public static String familyForCaliber(String ammoId, int blankCount) {
+        String cal = AmmoTypes.canonicalCaliber(ammoId);
+        if (blankCount >= 2 && cal.equals("9x19")) return "glock";
+        if (blankCount >= 2 && cal.equals("45acp")) return "ump";
+        return familyForCaliber(ammoId);
     }
     public static int defaultCapacity(String family) {
         return switch (family) {
-            case "glock" -> 17; case "m1911" -> 7; case "usp" -> 12; case "svd" -> 10;
+            case "glock" -> 17; case "m1911", "deagle" -> 7; case "usp" -> 12; case "svd" -> 10;
             case "sr25", "scarh", "fal", "g3", "vss" -> 20; case "p90" -> 50;
+            case "mp7" -> 40;
             default -> 30;
         };
     }
@@ -55,8 +74,11 @@ public class MagCraftRecipe extends ShapelessRecipe {
     @Override public ItemStack assemble(CraftingContainer inv, RegistryAccess access) {
         ItemStack ammo = findAmmo(inv);
         if (ammo.isEmpty()) return ItemStack.EMPTY;
+        int blanks = 0;
+        for (int i = 0; i < inv.getContainerSize(); i++)
+            if (inv.getItem(i).getItem() instanceof BlankMagazineItem) blanks++;
         String caliber = String.valueOf(IAmmo.getIAmmoOrNull(ammo).getAmmoId(ammo));
-        String family = familyForCaliber(caliber);
+        String family = familyForCaliber(caliber, blanks);
         return TarkovTacz.makeMagazine(family, defaultCapacity(family));
     }
     @Override public RecipeSerializer<?> getSerializer() { return TarkovTacz.MAG_CRAFT_SERIALIZER.get(); }

@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""Generate ammo_variants_default.json + Gun Smith Table recipes from the table below.
+"""Generate ammo_types_default.json + Gun Smith Table recipes from the table below.
 Run from repo root: python3 tools/generate_ammo_recipes.py
 The generated JSON is the shipped default; at runtime it is copied to
-config/tarkovtacz/ammo_variants.json where users can edit it freely.
+config/tarkovtacz/ammo_types.json where users can edit it freely.
+Ammo types are defined directly under each caliber (no variant layer).
+Production cost = the caliber base cost (TaCZ existing ammo recipe values
+in CALIBERS) scaled by cost tier; see cost_for() mirrored in AmmoTypes.java.
 Workbench recipes are static datapack files, so they only cover these defaults.
 """
 import json, os, shutil
@@ -110,25 +113,74 @@ JAM = {"hp":1.3,"subsonic":0.6,"ap":1.1,"tracer":1.0,"fmj":1.0}
 def tier(pen): return 1 if pen<=20 else 2 if pen<=32 else 3 if pen<=44 else 4 if pen<=55 else 5
 COUNT_FACTOR = {1:1.0,2:0.8,3:0.6,4:0.45,5:0.3}
 
+# muzzle velocity m/s: caliber default, per-type overrides, subsonic default
+CAL_VEL = {"556x45":920,"545x39":880,"762x39":715,"762x51":840,"9x19":400,"45acp":260,
+ "57x28":715,"46x30":610,"300blk":670,"762x54":830,"9x39":290,"12ga":400,"50bmg":900,
+ "338":900,"762x25":420,"357mag":430,"50ae":470,"58x42":930,"68x51":900}
+VEL_OVERRIDE = {("556x45","m856"):940,("556x45","m856a1"):945,("556x45","m855a1"):960,
+ ("556x45","m995"):1013,("556x45","warmageddon"):900,("545x39","us"):303,
+ ("762x39","us"):293,("9x19","quakemaker"):305,("9x19","rip"):430,("57x28","sb193"):305,
+ ("46x30","subsonic_sx"):290,("300blk","whisper"):305,("12ga","buckshot"):385,
+ ("12ga","flechette"):320,("12ga","ap20"):510,("762x51","m61"):850,("338","ap"):920}
+# tracer glow color (RGB hex): NATO/western red, Russian/Chinese green, shotgun orange
+GREEN_CALS = {"545x39","762x39","762x54","9x39","762x25","58x42"}
+def glow_color(cal):
+    if cal in GREEN_CALS: return "#3DFF57"
+    if cal == "12ga": return "#FF9500"
+    return "#FF3B30"
+def velocity(cal, vid, flags):
+    if (cal,vid) in VEL_OVERRIDE: return VEL_OVERRIDE[(cal,vid)]
+    if "subsonic" in flags: return 300
+    return CAL_VEL.get(cal, 800)
+def cost_for(base_count, base_mats, t):
+    """Mirror of AmmoTypes.costFor: base recipe scaled by tier."""
+    mats = [{"item":{"tag":tag},"count":cnt} for tag,cnt in base_mats]
+    if t>=3: mats.append({"item":{"tag":"forge:nuggets/iron"},"count":t*2})
+    if t>=4: mats.append({"item":{"tag":"forge:ingots/iron"},"count":t-2})
+    if t>=5: mats.append({"item":{"tag":"forge:gems/lapis"},"count":2})
+    return max(1, round(base_count*COUNT_FACTOR[t])), mats
+
 def main():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     labels = {c[0]:c[1] for c in CALIBERS}
+    calibers = {}
     variants = []
+    for cal,label,ammo_id,group,base_count,base_mats in CALIBERS:
+        calibers[cal] = {
+            "label": label, "ammoId": ammo_id, "group": group,
+            "baseCost": {"count": base_count,
+                         "materials": [{"tag": tag, "count": cnt} for tag,cnt in base_mats]},
+            "types": [],
+        }
     for cal,vid,name,pen,dmg,typ,flags,rep in V:
-        variants.append({
-            "caliber": cal, "caliberLabel": labels[cal], "id": vid, "name": name,
-            "penetration": pen, "damage": dmg, "type": typ,
-            "tracer": "tracer" in flags, "subsonic": "subsonic" in flags,
+        tracer = "tracer" in flags
+        entry = {
+            "id": vid, "name": name, "penetration": pen, "damage": dmg, "type": typ,
+            "tracer": tracer, "subsonic": "subsonic" in flags,
             "jamMultiplier": JAM[typ], "costTier": tier(pen), "representative": rep,
-        })
-    doc = {"_comment": "tarkovtacz ammo variants. Edit freely: add/remove entries, change name/penetration/damage. "
-                       "caliber is matched against the gunpack AmmoId path (aliases like 9mm=9x19, 308=762x51 are understood). "
-                       "damage is a multiplier on the gun's base damage. penetration uses the Tarkov scale. "
-                       "type is one of fmj/ap/hp/tracer/subsonic (legacy generic class). "
+            "velocity": velocity(cal, vid, flags),
+            "glowColor": glow_color(cal),
+            "glowIntensity": 1.0 if tracer else 0.0,
+            "glowEvery": 1 if tracer else 0,
+            "hitGlow": tracer,
+        }
+        calibers[cal]["types"].append(entry)
+        variants.append(dict(entry, caliber=cal, caliberLabel=labels[cal]))
+    doc = {"_comment": "tarkovtacz ammo types, defined directly under each caliber. Edit freely: "
+                       "add/remove types, change name/penetration/damage/velocity/glow. "
+                       "caliber key is matched against the gunpack AmmoId path (aliases like 9mm=9x19, 308=762x51). "
+                       "damage is a multiplier on the gun's base damage; penetration uses the Tarkov scale; "
+                       "velocity is muzzle velocity in m/s (distance falloff). "
+                       "glowColor is RGB hex (#FF3B30) or [r,g,b]; glowEvery = glow every Nth shot (0 = never); "
+                       "glowIntensity 0-2; hitGlow = glow effect on hit. "
+                       "baseCost is the caliber's base production cost (TaCZ existing ammo recipe values); "
+                       "workbench/kit cost scales it by costTier. "
                        "Apply edits with /tarkovtacz ammo reload (OP) or restart.",
-           "version": 1, "variants": variants}
-    res = os.path.join(root,"src/main/resources/assets/tarkovtacz/ammo_variants_default.json")
+           "version": 2, "calibers": calibers}
+    res = os.path.join(root,"src/main/resources/assets/tarkovtacz/ammo_types_default.json")
     with open(res,"w") as f: json.dump(doc,f,indent=1,ensure_ascii=False); f.write("\n")
+    old = os.path.join(root,"src/main/resources/assets/tarkovtacz/ammo_variants_default.json")
+    if os.path.exists(old): os.remove(old)
     # workbench recipes
     outdir = os.path.join(root,"src/main/resources/data/tarkovtacz/recipes/workbench")
     if os.path.isdir(outdir): shutil.rmtree(outdir)
@@ -139,14 +191,10 @@ def main():
         cal = calmap[v["caliber"]]
         if cal[2] is None: continue
         t = v["costTier"]
-        mats = [{"item":{"tag":tag},"count":cnt} for tag,cnt in cal[5]]
-        if t>=3: mats.append({"item":{"tag":"forge:nuggets/iron"},"count":t*2})
-        if t>=4: mats.append({"item":{"tag":"forge:ingots/iron"},"count":t-2})
-        if t>=5: mats.append({"item":{"tag":"forge:gems/lapis"},"count":2})
-        count = max(1, round(cal[4]*COUNT_FACTOR[t]))
+        count, mats = cost_for(cal[4], cal[5], t)
         recipe = {"materials":mats,
                   "result":{"type":"ammo","group":cal[3],"id":cal[2],"count":count,
-                            "nbt":{"tarkovtacz":{"ammoType":v["type"],"variant":v["id"]}}},
+                            "nbt":{"tarkovtacz":{"ammoType":v["type"],"ammoTypeId":v["id"]}}},
                   "type":"tacz:gun_smith_table_crafting"}
         with open(os.path.join(outdir,"ammo",f"{v['caliber']}_{v['id']}.json"),"w") as f:
             json.dump(recipe,f,indent=1); f.write("\n")
@@ -176,11 +224,15 @@ def main():
                [("forge:ingots/iron",2),("forge:ingots/copper",1),(extra,1)])
     custom("blank_magazine","tarkovtacz:blank_magazine",2,"{}",
            [("forge:ingots/iron",7)])
-    for kit,extra in [("ammo_kit_ap","minecraft:iron_nugget"),("ammo_kit_hp","minecraft:clay_ball"),
-                      ("ammo_kit_tracer","minecraft:glowstone_dust"),("ammo_kit_subsonic","minecraft:feather")]:
-        custom(kit,f"tarkovtacz:{kit}",2,"{}",[("minecraft:paper",1),(extra,1)])
+    # kits convert at most one workbench batch (productionCount of the tier),
+    # so their cost must be in line with producing that batch directly
+    for kit,mats in [("ammo_kit_ap",[("minecraft:paper",1),("forge:ingots/iron",2)]),
+                     ("ammo_kit_hp",[("minecraft:paper",1),("minecraft:clay_ball",2),("forge:ingots/copper",2)]),
+                     ("ammo_kit_tracer",[("minecraft:paper",1),("minecraft:glowstone_dust",2),("forge:ingots/copper",2)]),
+                     ("ammo_kit_subsonic",[("minecraft:paper",1),("minecraft:feather",2),("forge:ingots/copper",2)])]:
+        custom(kit,f"tarkovtacz:{kit}",1,"{}",mats)
     custom("cleaning_kit","tarkovtacz:cleaning_kit",2,"{}",
            [("minecraft:paper",1),("minecraft:iron_nugget",1),("minecraft:glass_bottle",1)])
-    print(f"variants={len(variants)} ammo recipes={n}")
+    print(f"types={len(variants)} ammo recipes={n}")
 
 if __name__=="__main__": main()

@@ -28,32 +28,38 @@ public final class GunState {
         CompoundTag t = s.getTag();
         return t != null && t.contains(ROOT, Tag.TAG_COMPOUND) ? t.getCompound(ROOT) : new CompoundTag();
     }
-    // --- ammo type / variant on loose ammo ---
+    // --- ammo type on loose ammo ---
     public static AmmoType ammoTypeOf(ItemStack ammo) { return AmmoType.byId(peek(ammo).getString("ammoType")); }
     public static void setAmmoType(ItemStack ammo, AmmoType t) {
         tag(ammo).putString("ammoType", t.id);
-        tag(ammo).remove("variant");
+        tag(ammo).remove("ammoTypeId");
+        tag(ammo).remove("variant"); // legacy key
     }
-    public static String variantIdOf(ItemStack ammo) { return peek(ammo).getString("variant"); }
-    public static void setVariant(ItemStack ammo, AmmoVariants.Variant v) {
+    /** Stored ammo type id; falls back to the legacy "variant" key (pre-1.2 saves). */
+    public static String ammoTypeIdOf(ItemStack ammo) {
+        String id = peek(ammo).getString("ammoTypeId");
+        return id.isEmpty() ? peek(ammo).getString("variant") : id;
+    }
+    public static void setAmmoDef(ItemStack ammo, AmmoTypes.AmmoDef v) {
         tag(ammo).putString("ammoType", v.type().id);
-        tag(ammo).putString("variant", v.id());
+        tag(ammo).putString("ammoTypeId", v.id());
+        tag(ammo).remove("variant"); // migrated on touch
     }
-    /** Resolve the stack's variant; legacy generic-only stacks map to the representative. */
-    public static AmmoVariants.Variant variantOf(ItemStack ammo, String ammoId) {
-        return AmmoVariants.resolve(ammoId, variantIdOf(ammo), ammoTypeOf(ammo));
+    /** Resolve the stack's ammo type; legacy generic-only stacks map to the representative. */
+    public static AmmoTypes.AmmoDef ammoDefOf(ItemStack ammo, String ammoId) {
+        return AmmoTypes.resolve(ammoId, ammoTypeIdOf(ammo), ammoTypeOf(ammo));
     }
     // --- loaded queue ---
-    public record Round(String ammoId, AmmoType type, String variantId) {
+    public record Round(String ammoId, AmmoType type, String ammoTypeId) {
         public Round(String ammoId, AmmoType type) { this(ammoId, type, ""); }
-        public String encode() { return ammoId + "|" + type.id + "|" + (variantId == null ? "" : variantId); }
+        public String encode() { return ammoId + "|" + type.id + "|" + (ammoTypeId == null ? "" : ammoTypeId); }
         public static Round decode(String s) {
             String[] parts = s.split("\\|", -1);
             if (parts.length >= 3) return new Round(parts[0], AmmoType.byId(parts[1]), parts[2]);
             if (parts.length == 2) return new Round(parts[0], AmmoType.byId(parts[1])); // legacy queue
             return new Round(s, AmmoType.FMJ);
         }
-        public AmmoVariants.Variant variant() { return AmmoVariants.resolve(ammoId, variantId, type); }
+        public AmmoTypes.AmmoDef def() { return AmmoTypes.resolve(ammoId, ammoTypeId, type); }
     }
     public static List<Round> queue(ItemStack gun) {
         List<Round> out = new ArrayList<>();
@@ -76,7 +82,7 @@ public final class GunState {
         total = clampTotal(total);
         List<Round> out = new ArrayList<>(q.subList(0, Math.min(q.size(), MAX_QUEUE)));
         while (out.size() > total) out.remove(out.size() - 1);
-        while (out.size() < total) out.add(new Round(ammoId, AmmoType.FMJ, AmmoVariants.representative(ammoId, AmmoType.FMJ).id()));
+        while (out.size() < total) out.add(new Round(ammoId, AmmoType.FMJ, AmmoTypes.representative(ammoId, AmmoType.FMJ).id()));
         return out;
     }
     // --- condition / heat / jam ---

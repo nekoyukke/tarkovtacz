@@ -22,7 +22,7 @@
  "tooltip.tarkovtacz.condition": "コンディション: %s",
  "tooltip.tarkovtacz.mag_use": "右クリック長押し: 弾込め / Shift+右クリック: 弾抜き",
  "tooltip.tarkovtacz.cleaning_kit": "銃を反対の手に持って使用: コンディション+30",
- "tooltip.tarkovtacz.ammo_kit": "弾を反対の手に持って使用: スタック全体を %s 化",
+ "tooltip.tarkovtacz.ammo_kit": "反対の手の弾を%sに変換（1キットで作業台1バッチ分まで）",
  "tooltip.tarkovtacz.ammo_type": "弾頭: %s",
  "tooltip.tarkovtacz.feed_family": "給弾: %s / ファミリー: %s",
  "tooltip.tarkovtacz.jammed": "ジャム中: %s (Uキーで解除)",
@@ -46,11 +46,11 @@
  "item.tarkovtacz.blank_magazine": "空マガジン枠",
  "tooltip.tarkovtacz.blank_magazine": "対象口径の弾1発とクラフトで、そのファミリーの空マガジンになる",
  "msg.tarkovtacz.fast_reload": "高速リロード: 旧マガジンを落とす",
- "tooltip.tarkovtacz.ammo_variant": "弾種: %s",
- "tooltip.tarkovtacz.ammo_stats": "貫通力 %s / ダメージ x%s%s%s",
+ "tooltip.tarkovtacz.ammo_stats": "貫通力 %s / ダメージ x%s / 初速 %s m/s%s%s",
  "msg.tarkovtacz.no_better_magazine": "今より多いマガジンがない",
  "msg.tarkovtacz.mag_checking": "マガジンチェック中...",
  "msg.tarkovtacz.no_such_type": "この口径に %s 弾は無い",
  "msg.tarkovtacz.mag_over_capacity": "マガジン容量が上限 %s を超えている",
- "msg.tarkovtacz.no_space_old_mag": "旧マガジンを戻す空きが無い (交換中止)"
+ "msg.tarkovtacz.no_space_old_mag": "旧マガジンを戻す空きが無い (交換中止)",
+ "tooltip.tarkovtacz.ammo_type_name": "弾種: %s"
 }

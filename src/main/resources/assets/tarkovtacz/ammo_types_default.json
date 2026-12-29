@@ -1,0 +1,1672 @@
+{
+ "_comment": "tarkovtacz ammo types, defined directly under each caliber. Edit freely: add/remove types, change name/penetration/damage/velocity/glow. caliber key is matched against the gunpack AmmoId path (aliases like 9mm=9x19, 308=762x51). damage is a multiplier on the gun's base damage; penetration uses the Tarkov scale; velocity is muzzle velocity in m/s (distance falloff). glowColor is RGB hex (#FF3B30) or [r,g,b]; glowEvery = glow every Nth shot (0 = never); glowIntensity 0-2; hitGlow = glow effect on hit. baseCost is the caliber's base production cost (TaCZ existing ammo recipe values); workbench/kit cost scales it by costTier. Apply edits with /tarkovtacz ammo reload (OP) or restart.",
+ "version": 2,
+ "calibers": {
+  "556x45": {
+   "label": "5.56x45mm",
+   "ammoId": "tacz:556x45",
+   "group": "ifp_rifle_cartridges",
+   "baseCost": {
+    "count": 45,
+    "materials": [
+     {
+      "tag": "forge:ingots/copper",
+      "count": 15
+     },
+     {
+      "tag": "forge:gunpowder",
+      "count": 3
+     }
+    ]
+   },
+   "types": [
+    {
+     "id": "warmageddon",
+     "name": "Warmageddon",
+     "penetration": 11,
+     "damage": 1.6,
+     "type": "hp",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.3,
+     "costTier": 1,
+     "representative": true,
+     "velocity": 900,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "m856",
+     "name": "M856",
+     "penetration": 23,
+     "damage": 1.05,
+     "type": "tracer",
+     "tracer": true,
+     "subsonic": false,
+     "jamMultiplier": 1.0,
+     "costTier": 2,
+     "representative": true,
+     "velocity": 940,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 1.0,
+     "glowEvery": 1,
+     "hitGlow": true
+    },
+    {
+     "id": "m855",
+     "name": "M855",
+     "penetration": 31,
+     "damage": 1.0,
+     "type": "fmj",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.0,
+     "costTier": 2,
+     "representative": true,
+     "velocity": 920,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "m856a1",
+     "name": "M856A1",
+     "penetration": 37,
+     "damage": 1.02,
+     "type": "tracer",
+     "tracer": true,
+     "subsonic": false,
+     "jamMultiplier": 1.0,
+     "costTier": 3,
+     "representative": false,
+     "velocity": 945,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 1.0,
+     "glowEvery": 1,
+     "hitGlow": true
+    },
+    {
+     "id": "m855a1",
+     "name": "M855A1",
+     "penetration": 44,
+     "damage": 0.95,
+     "type": "ap",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.1,
+     "costTier": 3,
+     "representative": true,
+     "velocity": 960,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "m995",
+     "name": "M995",
+     "penetration": 53,
+     "damage": 0.88,
+     "type": "ap",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.1,
+     "costTier": 4,
+     "representative": false,
+     "velocity": 1013,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    }
+   ]
+  },
+  "545x39": {
+   "label": "5.45x39mm",
+   "ammoId": "tacz:545x39",
+   "group": "ifp_rifle_cartridges",
+   "baseCost": {
+    "count": 45,
+    "materials": [
+     {
+      "tag": "forge:ingots/copper",
+      "count": 13
+     },
+     {
+      "tag": "forge:gunpowder",
+      "count": 3
+     }
+    ]
+   },
+   "types": [
+    {
+     "id": "hp",
+     "name": "HP",
+     "penetration": 11,
+     "damage": 1.45,
+     "type": "hp",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.3,
+     "costTier": 1,
+     "representative": true,
+     "velocity": 880,
+     "glowColor": "#3DFF57",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "us",
+     "name": "US",
+     "penetration": 17,
+     "damage": 1.25,
+     "type": "subsonic",
+     "tracer": false,
+     "subsonic": true,
+     "jamMultiplier": 0.6,
+     "costTier": 1,
+     "representative": true,
+     "velocity": 303,
+     "glowColor": "#3DFF57",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "ps",
+     "name": "PS",
+     "penetration": 27,
+     "damage": 1.0,
+     "type": "fmj",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.0,
+     "costTier": 2,
+     "representative": true,
+     "velocity": 880,
+     "glowColor": "#3DFF57",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "pp",
+     "name": "PP",
+     "penetration": 30,
+     "damage": 0.98,
+     "type": "fmj",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.0,
+     "costTier": 2,
+     "representative": false,
+     "velocity": 880,
+     "glowColor": "#3DFF57",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "bt",
+     "name": "BT",
+     "penetration": 37,
+     "damage": 0.95,
+     "type": "tracer",
+     "tracer": true,
+     "subsonic": false,
+     "jamMultiplier": 1.0,
+     "costTier": 3,
+     "representative": true,
+     "velocity": 880,
+     "glowColor": "#3DFF57",
+     "glowIntensity": 1.0,
+     "glowEvery": 1,
+     "hitGlow": true
+    },
+    {
+     "id": "bp",
+     "name": "BP",
+     "penetration": 45,
+     "damage": 0.92,
+     "type": "ap",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.1,
+     "costTier": 4,
+     "representative": true,
+     "velocity": 880,
+     "glowColor": "#3DFF57",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "bs",
+     "name": "BS",
+     "penetration": 51,
+     "damage": 0.85,
+     "type": "ap",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.1,
+     "costTier": 4,
+     "representative": false,
+     "velocity": 880,
+     "glowColor": "#3DFF57",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    }
+   ]
+  },
+  "762x39": {
+   "label": "7.62x39mm",
+   "ammoId": "tacz:762x39",
+   "group": "ifp_rifle_cartridges",
+   "baseCost": {
+    "count": 35,
+    "materials": [
+     {
+      "tag": "forge:ingots/copper",
+      "count": 15
+     },
+     {
+      "tag": "forge:gunpowder",
+      "count": 3
+     }
+    ]
+   },
+   "types": [
+    {
+     "id": "hp",
+     "name": "HP",
+     "penetration": 15,
+     "damage": 1.5,
+     "type": "hp",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.3,
+     "costTier": 1,
+     "representative": true,
+     "velocity": 715,
+     "glowColor": "#3DFF57",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "us",
+     "name": "US",
+     "penetration": 22,
+     "damage": 1.15,
+     "type": "subsonic",
+     "tracer": false,
+     "subsonic": true,
+     "jamMultiplier": 0.6,
+     "costTier": 2,
+     "representative": true,
+     "velocity": 293,
+     "glowColor": "#3DFF57",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "t45m1",
+     "name": "T-45M1",
+     "penetration": 30,
+     "damage": 1.05,
+     "type": "tracer",
+     "tracer": true,
+     "subsonic": false,
+     "jamMultiplier": 1.0,
+     "costTier": 2,
+     "representative": true,
+     "velocity": 715,
+     "glowColor": "#3DFF57",
+     "glowIntensity": 1.0,
+     "glowEvery": 1,
+     "hitGlow": true
+    },
+    {
+     "id": "ps",
+     "name": "PS",
+     "penetration": 32,
+     "damage": 1.0,
+     "type": "fmj",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.0,
+     "costTier": 2,
+     "representative": true,
+     "velocity": 715,
+     "glowColor": "#3DFF57",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "bp",
+     "name": "BP",
+     "penetration": 47,
+     "damage": 0.98,
+     "type": "ap",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.1,
+     "costTier": 4,
+     "representative": true,
+     "velocity": 715,
+     "glowColor": "#3DFF57",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    }
+   ]
+  },
+  "762x51": {
+   "label": "7.62x51mm",
+   "ammoId": "tacz:308",
+   "group": "ifp_rifle_cartridges",
+   "baseCost": {
+    "count": 60,
+    "materials": [
+     {
+      "tag": "forge:ingots/copper",
+      "count": 30
+     },
+     {
+      "tag": "forge:gunpowder",
+      "count": 10
+     },
+     {
+      "tag": "forge:gems/lapis",
+      "count": 1
+     }
+    ]
+   },
+   "types": [
+    {
+     "id": "ultra_nosler",
+     "name": "Ultra Nosler",
+     "penetration": 15,
+     "damage": 1.45,
+     "type": "hp",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.3,
+     "costTier": 1,
+     "representative": true,
+     "velocity": 840,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "bcp_fmj",
+     "name": "BCP FMJ",
+     "penetration": 31,
+     "damage": 1.05,
+     "type": "fmj",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.0,
+     "costTier": 2,
+     "representative": true,
+     "velocity": 840,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "m80",
+     "name": "M80",
+     "penetration": 41,
+     "damage": 1.0,
+     "type": "fmj",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.0,
+     "costTier": 3,
+     "representative": false,
+     "velocity": 840,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "m62",
+     "name": "M62",
+     "penetration": 44,
+     "damage": 0.98,
+     "type": "tracer",
+     "tracer": true,
+     "subsonic": false,
+     "jamMultiplier": 1.0,
+     "costTier": 3,
+     "representative": true,
+     "velocity": 840,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 1.0,
+     "glowEvery": 1,
+     "hitGlow": true
+    },
+    {
+     "id": "m61",
+     "name": "M61",
+     "penetration": 64,
+     "damage": 0.9,
+     "type": "ap",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.1,
+     "costTier": 5,
+     "representative": true,
+     "velocity": 850,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    }
+   ]
+  },
+  "9x19": {
+   "label": "9x19mm",
+   "ammoId": "tacz:9mm",
+   "group": "pd_cartridges",
+   "baseCost": {
+    "count": 50,
+    "materials": [
+     {
+      "tag": "forge:ingots/copper",
+      "count": 10
+     },
+     {
+      "tag": "forge:gunpowder",
+      "count": 2
+     }
+    ]
+   },
+   "types": [
+    {
+     "id": "rip",
+     "name": "RIP",
+     "penetration": 2,
+     "damage": 1.9,
+     "type": "hp",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.3,
+     "costTier": 1,
+     "representative": true,
+     "velocity": 430,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "quakemaker",
+     "name": "QuakeMaker",
+     "penetration": 8,
+     "damage": 1.55,
+     "type": "subsonic",
+     "tracer": false,
+     "subsonic": true,
+     "jamMultiplier": 0.6,
+     "costTier": 1,
+     "representative": true,
+     "velocity": 305,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "pst",
+     "name": "Pst gzh",
+     "penetration": 20,
+     "damage": 1.0,
+     "type": "fmj",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.0,
+     "costTier": 1,
+     "representative": true,
+     "velocity": 400,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "ap63",
+     "name": "AP 6.3",
+     "penetration": 30,
+     "damage": 0.95,
+     "type": "ap",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.1,
+     "costTier": 2,
+     "representative": false,
+     "velocity": 400,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "pbp",
+     "name": "PBP gzh",
+     "penetration": 39,
+     "damage": 0.92,
+     "type": "ap",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.1,
+     "costTier": 3,
+     "representative": true,
+     "velocity": 400,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    }
+   ]
+  },
+  "45acp": {
+   "label": ".45 ACP",
+   "ammoId": "tacz:45acp",
+   "group": "pd_cartridges",
+   "baseCost": {
+    "count": 30,
+    "materials": [
+     {
+      "tag": "forge:ingots/copper",
+      "count": 10
+     },
+     {
+      "tag": "forge:gunpowder",
+      "count": 2
+     }
+    ]
+   },
+   "types": [
+    {
+     "id": "rip",
+     "name": "RIP",
+     "penetration": 2,
+     "damage": 1.9,
+     "type": "hp",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.3,
+     "costTier": 1,
+     "representative": true,
+     "velocity": 260,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "hydra_shok",
+     "name": "Hydra-Shok",
+     "penetration": 18,
+     "damage": 1.25,
+     "type": "hp",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.3,
+     "costTier": 1,
+     "representative": false,
+     "velocity": 260,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "lasermatch",
+     "name": "Lasermatch FMJ",
+     "penetration": 19,
+     "damage": 1.15,
+     "type": "tracer",
+     "tracer": true,
+     "subsonic": false,
+     "jamMultiplier": 1.0,
+     "costTier": 1,
+     "representative": true,
+     "velocity": 260,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 1.0,
+     "glowEvery": 1,
+     "hitGlow": true
+    },
+    {
+     "id": "fmj",
+     "name": "FMJ",
+     "penetration": 25,
+     "damage": 1.0,
+     "type": "fmj",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.0,
+     "costTier": 2,
+     "representative": true,
+     "velocity": 260,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "ap",
+     "name": "AP",
+     "penetration": 38,
+     "damage": 0.98,
+     "type": "ap",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.1,
+     "costTier": 3,
+     "representative": true,
+     "velocity": 260,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    }
+   ]
+  },
+  "57x28": {
+   "label": "5.7x28mm",
+   "ammoId": "tacz:57x28",
+   "group": "pd_cartridges",
+   "baseCost": {
+    "count": 48,
+    "materials": [
+     {
+      "tag": "forge:ingots/copper",
+      "count": 15
+     },
+     {
+      "tag": "forge:gems/lapis",
+      "count": 5
+     },
+     {
+      "tag": "forge:gunpowder",
+      "count": 2
+     }
+    ]
+   },
+   "types": [
+    {
+     "id": "r37f",
+     "name": "R37.F",
+     "penetration": 12,
+     "damage": 1.55,
+     "type": "hp",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.3,
+     "costTier": 1,
+     "representative": true,
+     "velocity": 715,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "ss197sr",
+     "name": "SS197SR",
+     "penetration": 20,
+     "damage": 1.2,
+     "type": "fmj",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.0,
+     "costTier": 1,
+     "representative": true,
+     "velocity": 715,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "l191",
+     "name": "L191",
+     "penetration": 33,
+     "damage": 0.95,
+     "type": "tracer",
+     "tracer": true,
+     "subsonic": false,
+     "jamMultiplier": 1.0,
+     "costTier": 3,
+     "representative": true,
+     "velocity": 715,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 1.0,
+     "glowEvery": 1,
+     "hitGlow": true
+    },
+    {
+     "id": "sb193",
+     "name": "SB193",
+     "penetration": 35,
+     "damage": 1.05,
+     "type": "subsonic",
+     "tracer": false,
+     "subsonic": true,
+     "jamMultiplier": 0.6,
+     "costTier": 3,
+     "representative": true,
+     "velocity": 305,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "ss190",
+     "name": "SS190",
+     "penetration": 37,
+     "damage": 0.95,
+     "type": "ap",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.1,
+     "costTier": 3,
+     "representative": true,
+     "velocity": 715,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    }
+   ]
+  },
+  "46x30": {
+   "label": "4.6x30mm",
+   "ammoId": "tacz:46x30",
+   "group": "pd_cartridges",
+   "baseCost": {
+    "count": 48,
+    "materials": [
+     {
+      "tag": "forge:ingots/copper",
+      "count": 12
+     },
+     {
+      "tag": "forge:gunpowder",
+      "count": 2
+     }
+    ]
+   },
+   "types": [
+    {
+     "id": "action_sx",
+     "name": "Action SX",
+     "penetration": 18,
+     "damage": 1.45,
+     "type": "hp",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.3,
+     "costTier": 1,
+     "representative": true,
+     "velocity": 610,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "fmj",
+     "name": "FMJ SX",
+     "penetration": 20,
+     "damage": 1.0,
+     "type": "fmj",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.0,
+     "costTier": 1,
+     "representative": true,
+     "velocity": 610,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "subsonic_sx",
+     "name": "Subsonic SX",
+     "penetration": 31,
+     "damage": 0.9,
+     "type": "subsonic",
+     "tracer": false,
+     "subsonic": true,
+     "jamMultiplier": 0.6,
+     "costTier": 2,
+     "representative": true,
+     "velocity": 290,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "ap_sx",
+     "name": "AP SX",
+     "penetration": 53,
+     "damage": 0.8,
+     "type": "ap",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.1,
+     "costTier": 4,
+     "representative": true,
+     "velocity": 610,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    }
+   ]
+  },
+  "300blk": {
+   "label": ".300 BLK",
+   "ammoId": "tacz:300blk",
+   "group": "ifp_rifle_cartridges",
+   "baseCost": {
+    "count": 45,
+    "materials": [
+     {
+      "tag": "forge:ingots/copper",
+      "count": 15
+     },
+     {
+      "tag": "forge:gunpowder",
+      "count": 3
+     }
+    ]
+   },
+   "types": [
+    {
+     "id": "vmax",
+     "name": "V-Max",
+     "penetration": 20,
+     "damage": 1.25,
+     "type": "hp",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.3,
+     "costTier": 1,
+     "representative": true,
+     "velocity": 670,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "whisper",
+     "name": "Whisper",
+     "penetration": 23,
+     "damage": 1.5,
+     "type": "subsonic",
+     "tracer": false,
+     "subsonic": true,
+     "jamMultiplier": 0.6,
+     "costTier": 2,
+     "representative": true,
+     "velocity": 305,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "bcp_fmj",
+     "name": "BCP FMJ",
+     "penetration": 26,
+     "damage": 1.15,
+     "type": "fmj",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.0,
+     "costTier": 2,
+     "representative": true,
+     "velocity": 670,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "m62",
+     "name": "M62 Tracer",
+     "penetration": 43,
+     "damage": 1.0,
+     "type": "tracer",
+     "tracer": true,
+     "subsonic": false,
+     "jamMultiplier": 1.0,
+     "costTier": 3,
+     "representative": true,
+     "velocity": 670,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 1.0,
+     "glowEvery": 1,
+     "hitGlow": true
+    },
+    {
+     "id": "ap",
+     "name": "AP",
+     "penetration": 48,
+     "damage": 0.95,
+     "type": "ap",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.1,
+     "costTier": 4,
+     "representative": true,
+     "velocity": 670,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    }
+   ]
+  },
+  "762x54": {
+   "label": "7.62x54mmR",
+   "ammoId": "tacz:762x54",
+   "group": "ifp_rifle_cartridges",
+   "baseCost": {
+    "count": 60,
+    "materials": [
+     {
+      "tag": "forge:ingots/copper",
+      "count": 25
+     },
+     {
+      "tag": "forge:gunpowder",
+      "count": 8
+     }
+    ]
+   },
+   "types": [
+    {
+     "id": "lps",
+     "name": "LPS gzh",
+     "penetration": 42,
+     "damage": 1.0,
+     "type": "fmj",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.0,
+     "costTier": 3,
+     "representative": true,
+     "velocity": 830,
+     "glowColor": "#3DFF57",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "7n1",
+     "name": "7N1",
+     "penetration": 45,
+     "damage": 1.05,
+     "type": "fmj",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.0,
+     "costTier": 4,
+     "representative": false,
+     "velocity": 830,
+     "glowColor": "#3DFF57",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "bt",
+     "name": "BT",
+     "penetration": 55,
+     "damage": 0.95,
+     "type": "tracer",
+     "tracer": true,
+     "subsonic": false,
+     "jamMultiplier": 1.0,
+     "costTier": 4,
+     "representative": true,
+     "velocity": 830,
+     "glowColor": "#3DFF57",
+     "glowIntensity": 1.0,
+     "glowEvery": 1,
+     "hitGlow": true
+    },
+    {
+     "id": "snb",
+     "name": "SNB",
+     "penetration": 62,
+     "damage": 0.92,
+     "type": "ap",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.1,
+     "costTier": 5,
+     "representative": true,
+     "velocity": 830,
+     "glowColor": "#3DFF57",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    }
+   ]
+  },
+  "9x39": {
+   "label": "9x39mm",
+   "ammoId": null,
+   "group": "ifp_rifle_cartridges",
+   "baseCost": {
+    "count": 30,
+    "materials": [
+     {
+      "tag": "forge:ingots/copper",
+      "count": 15
+     },
+     {
+      "tag": "forge:gunpowder",
+      "count": 3
+     }
+    ]
+   },
+   "types": [
+    {
+     "id": "sp5",
+     "name": "SP-5",
+     "penetration": 38,
+     "damage": 1.1,
+     "type": "fmj",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.0,
+     "costTier": 3,
+     "representative": true,
+     "velocity": 290,
+     "glowColor": "#3DFF57",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "sp6",
+     "name": "SP-6",
+     "penetration": 46,
+     "damage": 0.95,
+     "type": "ap",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.1,
+     "costTier": 4,
+     "representative": true,
+     "velocity": 290,
+     "glowColor": "#3DFF57",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "spp",
+     "name": "SPP",
+     "penetration": 50,
+     "damage": 1.02,
+     "type": "ap",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.1,
+     "costTier": 4,
+     "representative": false,
+     "velocity": 290,
+     "glowColor": "#3DFF57",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "bp",
+     "name": "BP",
+     "penetration": 55,
+     "damage": 0.98,
+     "type": "ap",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.1,
+     "costTier": 4,
+     "representative": false,
+     "velocity": 290,
+     "glowColor": "#3DFF57",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    }
+   ]
+  },
+  "12ga": {
+   "label": "12ga",
+   "ammoId": "tacz:12g",
+   "group": "shotgun_shells",
+   "baseCost": {
+    "count": 18,
+    "materials": [
+     {
+      "tag": "forge:ingots/copper",
+      "count": 15
+     },
+     {
+      "tag": "forge:gunpowder",
+      "count": 6
+     },
+     {
+      "tag": "forge:nuggets/iron",
+      "count": 18
+     }
+    ]
+   },
+   "types": [
+    {
+     "id": "buckshot",
+     "name": "7mm Buckshot",
+     "penetration": 3,
+     "damage": 1.15,
+     "type": "hp",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.3,
+     "costTier": 1,
+     "representative": true,
+     "velocity": 385,
+     "glowColor": "#FF9500",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "slug",
+     "name": "Lead Slug",
+     "penetration": 20,
+     "damage": 1.3,
+     "type": "fmj",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.0,
+     "costTier": 1,
+     "representative": true,
+     "velocity": 400,
+     "glowColor": "#FF9500",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "flechette",
+     "name": "Flechette",
+     "penetration": 31,
+     "damage": 0.95,
+     "type": "ap",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.1,
+     "costTier": 2,
+     "representative": false,
+     "velocity": 320,
+     "glowColor": "#FF9500",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "ap20",
+     "name": "AP-20 Slug",
+     "penetration": 37,
+     "damage": 1.1,
+     "type": "ap",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.1,
+     "costTier": 3,
+     "representative": true,
+     "velocity": 510,
+     "glowColor": "#FF9500",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    }
+   ]
+  },
+  "50bmg": {
+   "label": ".50 BMG",
+   "ammoId": "tacz:50bmg",
+   "group": "lc_specialized",
+   "baseCost": {
+    "count": 24,
+    "materials": [
+     {
+      "tag": "forge:ingots/copper",
+      "count": 110
+     },
+     {
+      "tag": "forge:gunpowder",
+      "count": 20
+     },
+     {
+      "tag": "forge:gems/lapis",
+      "count": 12
+     },
+     {
+      "tag": "forge:rods/blaze",
+      "count": 1
+     }
+    ]
+   },
+   "types": [
+    {
+     "id": "m33",
+     "name": "M33 Ball",
+     "penetration": 47,
+     "damage": 1.0,
+     "type": "fmj",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.0,
+     "costTier": 4,
+     "representative": true,
+     "velocity": 900,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "m903",
+     "name": "M903 SLAP",
+     "penetration": 80,
+     "damage": 0.9,
+     "type": "ap",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.1,
+     "costTier": 5,
+     "representative": true,
+     "velocity": 900,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    }
+   ]
+  },
+  "338": {
+   "label": ".338 Lapua",
+   "ammoId": "tacz:338",
+   "group": "lc_specialized",
+   "baseCost": {
+    "count": 18,
+    "materials": [
+     {
+      "tag": "forge:ingots/copper",
+      "count": 25
+     },
+     {
+      "tag": "forge:gunpowder",
+      "count": 8
+     },
+     {
+      "tag": "forge:gems/lapis",
+      "count": 4
+     }
+    ]
+   },
+   "types": [
+    {
+     "id": "fmj",
+     "name": "FMJ",
+     "penetration": 47,
+     "damage": 1.0,
+     "type": "fmj",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.0,
+     "costTier": 4,
+     "representative": true,
+     "velocity": 900,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "ap",
+     "name": "AP",
+     "penetration": 70,
+     "damage": 0.92,
+     "type": "ap",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.1,
+     "costTier": 5,
+     "representative": true,
+     "velocity": 920,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    }
+   ]
+  },
+  "762x25": {
+   "label": "7.62x25mm",
+   "ammoId": "tacz:762x25",
+   "group": "pd_cartridges",
+   "baseCost": {
+    "count": 45,
+    "materials": [
+     {
+      "tag": "forge:ingots/copper",
+      "count": 10
+     },
+     {
+      "tag": "forge:gunpowder",
+      "count": 2
+     }
+    ]
+   },
+   "types": [
+    {
+     "id": "lrnpc",
+     "name": "LRNPC",
+     "penetration": 7,
+     "damage": 1.3,
+     "type": "hp",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.3,
+     "costTier": 1,
+     "representative": true,
+     "velocity": 420,
+     "glowColor": "#3DFF57",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "pst",
+     "name": "Pst gzh",
+     "penetration": 25,
+     "damage": 1.0,
+     "type": "fmj",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.0,
+     "costTier": 2,
+     "representative": true,
+     "velocity": 420,
+     "glowColor": "#3DFF57",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "pt",
+     "name": "PT gzh",
+     "penetration": 26,
+     "damage": 0.95,
+     "type": "tracer",
+     "tracer": true,
+     "subsonic": false,
+     "jamMultiplier": 1.0,
+     "costTier": 2,
+     "representative": true,
+     "velocity": 420,
+     "glowColor": "#3DFF57",
+     "glowIntensity": 1.0,
+     "glowEvery": 1,
+     "hitGlow": true
+    }
+   ]
+  },
+  "357mag": {
+   "label": ".357 Magnum",
+   "ammoId": "tacz:357mag",
+   "group": "lc_specialized",
+   "baseCost": {
+    "count": 48,
+    "materials": [
+     {
+      "tag": "forge:ingots/copper",
+      "count": 25
+     },
+     {
+      "tag": "forge:gunpowder",
+      "count": 6
+     }
+    ]
+   },
+   "types": [
+    {
+     "id": "hp",
+     "name": "HP",
+     "penetration": 20,
+     "damage": 1.45,
+     "type": "hp",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.3,
+     "costTier": 1,
+     "representative": true,
+     "velocity": 430,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "fmj",
+     "name": "FMJ",
+     "penetration": 35,
+     "damage": 1.0,
+     "type": "fmj",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.0,
+     "costTier": 3,
+     "representative": true,
+     "velocity": 430,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    }
+   ]
+  },
+  "50ae": {
+   "label": ".50 AE",
+   "ammoId": "tacz:50ae",
+   "group": "lc_specialized",
+   "baseCost": {
+    "count": 36,
+    "materials": [
+     {
+      "tag": "forge:ingots/copper",
+      "count": 30
+     },
+     {
+      "tag": "forge:gunpowder",
+      "count": 7
+     },
+     {
+      "tag": "forge:gems/lapis",
+      "count": 5
+     }
+    ]
+   },
+   "types": [
+    {
+     "id": "hp",
+     "name": "JHP",
+     "penetration": 18,
+     "damage": 1.3,
+     "type": "hp",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.3,
+     "costTier": 1,
+     "representative": true,
+     "velocity": 470,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "fmj",
+     "name": "FMJ",
+     "penetration": 35,
+     "damage": 1.0,
+     "type": "fmj",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.0,
+     "costTier": 3,
+     "representative": true,
+     "velocity": 470,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    }
+   ]
+  },
+  "58x42": {
+   "label": "5.8x42mm",
+   "ammoId": "tacz:58x42",
+   "group": "ifp_rifle_cartridges",
+   "baseCost": {
+    "count": 40,
+    "materials": [
+     {
+      "tag": "forge:ingots/copper",
+      "count": 15
+     },
+     {
+      "tag": "forge:gunpowder",
+      "count": 3
+     }
+    ]
+   },
+   "types": [
+    {
+     "id": "dbp87",
+     "name": "DBP87",
+     "penetration": 30,
+     "damage": 1.0,
+     "type": "fmj",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.0,
+     "costTier": 2,
+     "representative": true,
+     "velocity": 930,
+     "glowColor": "#3DFF57",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "dbp10",
+     "name": "DBP10",
+     "penetration": 40,
+     "damage": 0.95,
+     "type": "ap",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.1,
+     "costTier": 3,
+     "representative": true,
+     "velocity": 930,
+     "glowColor": "#3DFF57",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    }
+   ]
+  },
+  "68x51": {
+   "label": "6.8x51mm",
+   "ammoId": "tacz:68x51fury",
+   "group": "ifp_rifle_cartridges",
+   "baseCost": {
+    "count": 40,
+    "materials": [
+     {
+      "tag": "forge:ingots/copper",
+      "count": 15
+     },
+     {
+      "tag": "forge:gunpowder",
+      "count": 5
+     }
+    ]
+   },
+   "types": [
+    {
+     "id": "fmj",
+     "name": "FMJ",
+     "penetration": 40,
+     "damage": 1.0,
+     "type": "fmj",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.0,
+     "costTier": 3,
+     "representative": true,
+     "velocity": 900,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    },
+    {
+     "id": "ap",
+     "name": "AP",
+     "penetration": 55,
+     "damage": 0.92,
+     "type": "ap",
+     "tracer": false,
+     "subsonic": false,
+     "jamMultiplier": 1.1,
+     "costTier": 4,
+     "representative": true,
+     "velocity": 900,
+     "glowColor": "#FF3B30",
+     "glowIntensity": 0.0,
+     "glowEvery": 0,
+     "hitGlow": false
+    }
+   ]
+  }
+ }
+}

@@ -27,7 +27,7 @@
   "nbt": {
    "tarkovtacz": {
     "ammoType": "ap",
-    "variant": "flechette"
+    "ammoTypeId": "flechette"
    }
   }
  },

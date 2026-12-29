@@ -33,7 +33,7 @@
   "nbt": {
    "tarkovtacz": {
     "ammoType": "fmj",
-    "variant": "m80"
+    "ammoTypeId": "m80"
    }
   }
  },

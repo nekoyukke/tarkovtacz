@@ -72,7 +72,7 @@ public final class Client {
             String count = checked ? String.valueOf(total)
                 : "~" + com.nekoyukke.tarkovtacz.item.MagazineItem.approx(total, Math.max(1, cap));
             String next = head == null || !com.nekoyukke.tarkovtacz.Config.ENABLE_AMMO_TYPES.get()
-                ? "-" : head.variant().shortName();
+                ? "-" : head.def().shortName();
             String text = jam != null ? "JAM: " + jam + " [U]"
                 : count + "  " + next + "  cond " + String.format("%.0f", GunState.condition(gun));
             int color = jam != null ? 0xFF5555 : 0xFFFFFF;
@@ -86,7 +86,7 @@ public final class Client {
     }
     @SubscribeEvent public static void onLogout(net.minecraftforge.client.event.ClientPlayerNetworkEvent.LoggingOut e) {
         reloadKeyWasDown = false; magReloadUntilTick = -1;
-        AmmoVariants.restoreLocal(); // server-synced definitions must not leak into singleplayer
+        AmmoTypes.restoreLocal(); // server-synced definitions must not leak into singleplayer
     }
     @SubscribeEvent public static void clientTick(TickEvent.ClientTickEvent e) {
         if (e.phase != TickEvent.Phase.END) return;

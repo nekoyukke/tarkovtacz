@@ -82,8 +82,8 @@ public class TarkovTacz {
         IEventBus bus = FMLJavaModLoadingContext.get().getModEventBus();
         ITEMS.register(bus); MENUS.register(bus); SERIALIZERS.register(bus); TABS.register(bus);
         ModLoadingContext.get().registerConfig(ModConfig.Type.SERVER, Config.SPEC);
-        AmmoVariants.ensureLoaded(net.minecraftforge.fml.loading.FMLPaths.CONFIGDIR.get()
-            .resolve("tarkovtacz").resolve("ammo_variants.json"));
+        AmmoTypes.ensureLoaded(net.minecraftforge.fml.loading.FMLPaths.CONFIGDIR.get()
+            .resolve("tarkovtacz").resolve("ammo_types.json"));
         bus.addListener(this::commonSetup);
         net.minecraftforge.common.MinecraftForge.EVENT_BUS.register(Events.class);
         if (net.minecraftforge.fml.loading.FMLEnvironment.dist.isClient()) {
@@ -137,14 +137,14 @@ public class TarkovTacz {
         }
     }
     public static ItemStack makeAmmo(String ammoId, AmmoType type, int count) {
-        return makeAmmoVariant(ammoId, AmmoVariants.representative(ammoId, type), count);
+        return makeAmmoDef(ammoId, AmmoTypes.representative(ammoId, type), count);
     }
-    public static ItemStack makeAmmoVariant(String ammoId, AmmoVariants.Variant variant, int count) {
+    public static ItemStack makeAmmoDef(String ammoId, AmmoTypes.AmmoDef def, int count) {
         Item item = BuiltInRegistries.ITEM.get(new ResourceLocation("tacz", "ammo"));
         ItemStack stack = new ItemStack(item, count);
         IAmmo iAmmo = IAmmo.getIAmmoOrNull(stack);
         if (iAmmo != null && ammoId != null) iAmmo.setAmmoId(stack, new ResourceLocation(ammoId));
-        if (variant != null) GunState.setVariant(stack, variant);
+        if (def != null) GunState.setAmmoDef(stack, def);
         return stack;
     }
     public static void giveOrDrop(Player player, ItemStack stack) {
@@ -174,9 +174,9 @@ public class TarkovTacz {
         if (la != null && GunState.isExplosiveCaliber(String.valueOf(la.getAmmoId(loose)))) return false;
         IAmmo a = IAmmo.getIAmmoOrNull(loose);
         String caliber = String.valueOf(a.getAmmoId(loose));
-        AmmoVariants.Variant variant = GunState.variantOf(loose, caliber);
+        AmmoTypes.AmmoDef def = GunState.ammoDefOf(loose, caliber);
         if (!player.getAbilities().instabuild) loose.shrink(1);
-        q.add(new GunState.Round(caliber, variant.type(), variant.id())); // packed last = fires last
+        q.add(new GunState.Round(caliber, def.type(), def.id())); // packed last = fires last
         GunState.setQueue(mag, q);
         GunState.tag(mag).putString("ammoId", caliber);
         GunState.tag(mag).putBoolean("checked", true);
@@ -189,7 +189,7 @@ public class TarkovTacz {
         GunState.setQueue(mag, q);
         if (q.isEmpty()) GunState.tag(mag).remove("ammoId");
         GunState.tag(mag).putBoolean("checked", true);
-        giveOrDrop(player, makeAmmoVariant(r.ammoId(), r.variant(), 1));
+        giveOrDrop(player, makeAmmoDef(r.ammoId(), r.def(), 1));
     }
     public static void magCheck(Player player) {
         // Checking takes time (Tarkov-style) and is server-authoritative:

@@ -34,7 +34,9 @@ public final class SimpleItems {
         }
     }
 
-    /** Converts a whole loose-ammo stack in the other hand to one bullet-head type. */
+    /** Converts loose ammo in the other hand to one bullet-head type, at most
+     *  one workbench batch per kit (kitConvertLimit) so kits cannot bypass
+     *  the production cost of high-tier types. Excess stays unconverted. */
     public static class AmmoTypeKit extends Item {
         public final AmmoType type;
         public AmmoTypeKit(AmmoType type) { super(new Item.Properties().stacksTo(16)); this.type = type; }
@@ -46,18 +48,28 @@ public final class SimpleItems {
             var iAmmo = com.tacz.guns.api.item.IAmmo.getIAmmoOrNull(other);
             if (iAmmo == null || GunState.isExplosiveCaliber(String.valueOf(iAmmo.getAmmoId(other))))
                 return InteractionResultHolder.pass(kit);
-            var v = AmmoVariants.representativeOrNull(String.valueOf(iAmmo.getAmmoId(other)), type);
+            var v = AmmoTypes.representativeOrNull(String.valueOf(iAmmo.getAmmoId(other)), type);
             if (v == null) { // this caliber has no such bullet type: do not consume, do not convert to another type
                 if (!level.isClientSide)
                     player.displayClientMessage(Component.translatable("msg.tarkovtacz.no_such_type", type.id), true);
                 return InteractionResultHolder.fail(kit);
             }
             if (!level.isClientSide) {
-                if (GunState.variantOf(other, String.valueOf(iAmmo.getAmmoId(other))).id().equals(v.id()))
+                if (GunState.ammoDefOf(other, String.valueOf(iAmmo.getAmmoId(other))).id().equals(v.id()))
                     return InteractionResultHolder.pass(kit); // already this type: do not consume
-                GunState.setVariant(other, v);
+                int limit = AmmoTypes.kitConvertLimit(v);
+                int converted = Math.min(other.getCount(), limit);
+                if (converted < other.getCount()) {
+                    ItemStack done = other.copy();
+                    done.setCount(converted);
+                    GunState.setAmmoDef(done, v);
+                    other.shrink(converted);
+                    TarkovTacz.giveOrDrop(player, done);
+                } else {
+                    GunState.setAmmoDef(other, v);
+                }
                 if (!player.getAbilities().instabuild) kit.shrink(1);
-                player.displayClientMessage(Component.translatable("msg.tarkovtacz.ammo_converted", v.displayName(), other.getCount()), true);
+                player.displayClientMessage(Component.translatable("msg.tarkovtacz.ammo_converted", v.displayName(), converted), true);
             }
             return InteractionResultHolder.sidedSuccess(kit, level.isClientSide);
         }

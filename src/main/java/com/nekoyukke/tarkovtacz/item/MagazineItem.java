@@ -65,7 +65,7 @@ public class MagazineItem extends Item {
         if (checked || q.isEmpty()) tip.add(Component.translatable("tooltip.tarkovtacz.mag_count", q.size(), GunState.magCapacity(stack)));
         else tip.add(Component.translatable("tooltip.tarkovtacz.mag_count_approx", approx(q.size(), GunState.magCapacity(stack))));
         if (!q.isEmpty() && com.nekoyukke.tarkovtacz.Config.ENABLE_AMMO_TYPES.get())
-            tip.add(Component.translatable("tooltip.tarkovtacz.next_round", q.get(0).variant().displayName()));
+            tip.add(Component.translatable("tooltip.tarkovtacz.next_round", q.get(0).def().displayName()));
         tip.add(Component.translatable("tooltip.tarkovtacz.condition", String.format("%.0f", GunState.condition(stack))));
         tip.add(Component.translatable("tooltip.tarkovtacz.mag_use"));
     }

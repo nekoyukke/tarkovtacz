@@ -27,7 +27,7 @@
   "nbt": {
    "tarkovtacz": {
     "ammoType": "fmj",
-    "variant": "lps"
+    "ammoTypeId": "lps"
    }
   }
  },

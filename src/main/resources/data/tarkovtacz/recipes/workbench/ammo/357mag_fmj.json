@@ -27,7 +27,7 @@
   "nbt": {
    "tarkovtacz": {
     "ammoType": "fmj",
-    "variant": "fmj"
+    "ammoTypeId": "fmj"
    }
   }
  },

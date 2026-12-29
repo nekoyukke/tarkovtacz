@@ -21,7 +21,7 @@
   "nbt": {
    "tarkovtacz": {
     "ammoType": "fmj",
-    "variant": "m855"
+    "ammoTypeId": "m855"
    }
   }
  },

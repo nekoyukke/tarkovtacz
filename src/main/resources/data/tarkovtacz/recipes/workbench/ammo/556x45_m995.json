@@ -33,7 +33,7 @@
   "nbt": {
    "tarkovtacz": {
     "ammoType": "ap",
-    "variant": "m995"
+    "ammoTypeId": "m995"
    }
   }
  },

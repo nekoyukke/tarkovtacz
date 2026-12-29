@@ -21,7 +21,7 @@
   "nbt": {
    "tarkovtacz": {
     "ammoType": "hp",
-    "variant": "hydra_shok"
+    "ammoTypeId": "hydra_shok"
    }
   }
  },

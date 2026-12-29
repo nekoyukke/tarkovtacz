@@ -33,7 +33,7 @@
   "nbt": {
    "tarkovtacz": {
     "ammoType": "ap",
-    "variant": "ap_sx"
+    "ammoTypeId": "ap_sx"
    }
   }
  },

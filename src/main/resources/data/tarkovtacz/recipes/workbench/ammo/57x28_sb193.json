@@ -33,7 +33,7 @@
   "nbt": {
    "tarkovtacz": {
     "ammoType": "subsonic",
-    "variant": "sb193"
+    "ammoTypeId": "sb193"
    }
   }
  },

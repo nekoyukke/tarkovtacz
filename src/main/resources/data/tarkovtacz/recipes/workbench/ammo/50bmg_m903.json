@@ -51,7 +51,7 @@
   "nbt": {
    "tarkovtacz": {
     "ammoType": "ap",
-    "variant": "m903"
+    "ammoTypeId": "m903"
    }
   }
  },

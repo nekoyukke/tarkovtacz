@@ -28,7 +28,7 @@ public class AmmoConvertRecipe extends ShapelessRecipe {
             ItemStack s = inv.getItem(i);
             IAmmo a = IAmmo.getIAmmoOrNull(s);
             if (a != null && !GunState.isExplosiveCaliber(String.valueOf(a.getAmmoId(s)))
-                    && AmmoVariants.representativeOrNull(String.valueOf(a.getAmmoId(s)), type) != null) return true;
+                    && AmmoTypes.representativeOrNull(String.valueOf(a.getAmmoId(s)), type) != null) return true;
         }
         return false;
     }
@@ -37,10 +37,10 @@ public class AmmoConvertRecipe extends ShapelessRecipe {
             ItemStack s = inv.getItem(i);
             if (IAmmo.getIAmmoOrNull(s) != null) {
                 String caliber = String.valueOf(IAmmo.getIAmmoOrNull(s).getAmmoId(s));
-                var v = AmmoVariants.representativeOrNull(caliber, type);
+                var v = AmmoTypes.representativeOrNull(caliber, type);
                 if (v == null) return ItemStack.EMPTY;
                 ItemStack out = s.copy(); out.setCount(1);
-                GunState.setVariant(out, v);
+                GunState.setAmmoDef(out, v);
                 return out;
             }
         }

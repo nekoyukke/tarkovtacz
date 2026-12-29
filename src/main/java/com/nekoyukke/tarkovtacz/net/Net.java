@@ -9,7 +9,7 @@ import net.minecraftforge.network.*;
 import net.minecraftforge.network.simple.SimpleChannel;
 
 public final class Net {
-    private static final String VERSION = "2";
+    private static final String VERSION = "3";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
         new ResourceLocation(TarkovTacz.MODID, "main"), () -> VERSION, VERSION::equals, VERSION::equals);
     private Net() {}
@@ -19,17 +19,17 @@ public final class Net {
         CHANNEL.registerMessage(id++, ClearJam.class, (m, b) -> {}, b -> new ClearJam(), ClearJam::handle);
         CHANNEL.registerMessage(id++, MagCheck.class, (m, b) -> {}, b -> new MagCheck(), MagCheck::handle);
         CHANNEL.registerMessage(id++, MagReload.class, (m, b) -> {}, b -> new MagReload(), MagReload::handle);
-        CHANNEL.registerMessage(id++, AmmoVariantsSync.class, AmmoVariantsSync::encode, AmmoVariantsSync::decode, AmmoVariantsSync::handle);
+        CHANNEL.registerMessage(id++, AmmoTypesSync.class, AmmoTypesSync::encode, AmmoTypesSync::decode, AmmoTypesSync::handle);
     }
-    public static void sendVariants(ServerPlayer p, String json) {
+    public static void sendTypes(ServerPlayer p, String json) {
         if (json == null || json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
-                > com.nekoyukke.tarkovtacz.gun.AmmoVariants.MAX_JSON_BYTES) return;
-        CHANNEL.send(PacketDistributor.PLAYER.with(() -> p), new AmmoVariantsSync(json));
+                > com.nekoyukke.tarkovtacz.gun.AmmoTypes.MAX_JSON_BYTES) return;
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> p), new AmmoTypesSync(json));
     }
-    public static void broadcastVariants(String json) {
+    public static void broadcastTypes(String json) {
         if (json == null || json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
-                > com.nekoyukke.tarkovtacz.gun.AmmoVariants.MAX_JSON_BYTES) return;
-        CHANNEL.send(PacketDistributor.ALL.noArg(), new AmmoVariantsSync(json));
+                > com.nekoyukke.tarkovtacz.gun.AmmoTypes.MAX_JSON_BYTES) return;
+        CHANNEL.send(PacketDistributor.ALL.noArg(), new AmmoTypesSync(json));
     }
     /** Common packet gate: alive, not spectating, and (for hand actions) no screen open. */
     static boolean validSender(ServerPlayer p, boolean requireNoScreen) {
@@ -64,13 +64,13 @@ public final class Net {
             ctx.get().setPacketHandled(true);
         }
     }
-    public record AmmoVariantsSync(String json) {
+    public record AmmoTypesSync(String json) {
         void encode(FriendlyByteBuf b) { b.writeUtf(json, 262144); }
-        static AmmoVariantsSync decode(FriendlyByteBuf b) { return new AmmoVariantsSync(b.readUtf(262144)); }
-        static void handle(AmmoVariantsSync m, java.util.function.Supplier<NetworkEvent.Context> ctx) {
+        static AmmoTypesSync decode(FriendlyByteBuf b) { return new AmmoTypesSync(b.readUtf(262144)); }
+        static void handle(AmmoTypesSync m, java.util.function.Supplier<NetworkEvent.Context> ctx) {
             ctx.get().enqueueWork(() -> {
                 if (ctx.get().getDirection() == NetworkDirection.PLAY_TO_CLIENT)
-                    com.nekoyukke.tarkovtacz.gun.AmmoVariants.applyServerJson(m.json());
+                    com.nekoyukke.tarkovtacz.gun.AmmoTypes.applyServerJson(m.json());
             });
             ctx.get().setPacketHandled(true);
         }

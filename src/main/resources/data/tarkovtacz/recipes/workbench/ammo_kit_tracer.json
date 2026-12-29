@@ -10,7 +10,13 @@
    "item": {
     "item": "minecraft:glowstone_dust"
    },
-   "count": 1
+   "count": 2
+  },
+  {
+   "item": {
+    "tag": "forge:ingots/copper"
+   },
+   "count": 2
   }
  ],
  "result": {
@@ -18,7 +24,7 @@
   "group": "ifp_rifle_cartridges",
   "item": {
    "item": "tarkovtacz:ammo_kit_tracer",
-   "count": 2,
+   "count": 1,
    "nbt": "{}"
   }
  },

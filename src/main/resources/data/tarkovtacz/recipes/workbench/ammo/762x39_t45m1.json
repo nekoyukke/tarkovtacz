@@ -21,7 +21,7 @@
   "nbt": {
    "tarkovtacz": {
     "ammoType": "tracer",
-    "variant": "t45m1"
+    "ammoTypeId": "t45m1"
    }
   }
  },

@@ -27,7 +27,7 @@
   "nbt": {
    "tarkovtacz": {
     "ammoType": "hp",
-    "variant": "buckshot"
+    "ammoTypeId": "buckshot"
    }
   }
  },

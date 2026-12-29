@@ -45,7 +45,7 @@
   "nbt": {
    "tarkovtacz": {
     "ammoType": "fmj",
-    "variant": "m33"
+    "ammoTypeId": "m33"
    }
   }
  },
