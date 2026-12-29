@@ -63,22 +63,31 @@ public final class Client {
             if (mc.player == null || mc.options.hideGui) return;
             ItemStack gun = mc.player.getMainHandItem();
             if (IGun.getIGunOrNull(gun) == null) return;
-            List<GunState.Round> q = GunState.queue(gun);
-            String jam = GunState.jam(gun);
+            GunState.Round head = GunState.headRound(gun); // head only: no full queue decode per frame
+            String jam = com.nekoyukke.tarkovtacz.Config.ENABLE_JAM.get() ? GunState.jam(gun) : null;
             boolean checked = GunState.peek(gun).getBoolean("checked");
             int total = TarkovTacz.totalRounds(gun);
             int cap = GunState.magCapacityInGun(gun);
             if (cap <= 0) cap = TarkovTacz.indexOf(gun).map(i -> i.getGunData().getAmmoAmount()).orElse(Math.max(1, total));
             String count = checked ? String.valueOf(total)
                 : "~" + com.nekoyukke.tarkovtacz.item.MagazineItem.approx(total, Math.max(1, cap));
+            String next = head == null || !com.nekoyukke.tarkovtacz.Config.ENABLE_AMMO_TYPES.get()
+                ? "-" : head.variant().shortName();
             String text = jam != null ? "JAM: " + jam + " [U]"
-                : count + "  " + (q.isEmpty() ? "-" : q.get(0).variant().shortName()) + "  cond " + String.format("%.0f", GunState.condition(gun));
+                : count + "  " + next + "  cond " + String.format("%.0f", GunState.condition(gun));
             int color = jam != null ? 0xFF5555 : 0xFFFFFF;
             g.drawString(mc.font, text, w - mc.font.width(text) - 8, h - 28, color, true);
         });
     }
     private static boolean reloadKeyWasDown = false;
     private static long magReloadUntilTick = -1;
+    @SubscribeEvent public static void onLogin(net.minecraftforge.client.event.ClientPlayerNetworkEvent.LoggingIn e) {
+        reloadKeyWasDown = false; magReloadUntilTick = -1; // gameTime differs per world: stale timers must not suppress animation
+    }
+    @SubscribeEvent public static void onLogout(net.minecraftforge.client.event.ClientPlayerNetworkEvent.LoggingOut e) {
+        reloadKeyWasDown = false; magReloadUntilTick = -1;
+        AmmoVariants.restoreLocal(); // server-synced definitions must not leak into singleplayer
+    }
     @SubscribeEvent public static void clientTick(TickEvent.ClientTickEvent e) {
         if (e.phase != TickEvent.Phase.END) return;
         while (CLEAR_JAM.consumeClick()) Net.CHANNEL.sendToServer(new Net.ClearJam());
@@ -104,7 +113,9 @@ public final class Client {
         if (GunState.jam(gun) != null) return;
         String caliber = TarkovTacz.indexOf(gun).map(i -> String.valueOf(i.getGunData().getAmmoId())).orElse(null);
         boolean hasLoose = false, hasMag = false;
-        for (ItemStack s : player.getInventory().items) {
+        java.util.List<ItemStack> scan = new java.util.ArrayList<>(player.getInventory().items);
+        scan.add(player.getOffhandItem()); // server searches offhand too: client detection must match
+        for (ItemStack s : scan) {
             var a = com.tacz.guns.api.item.IAmmo.getIAmmoOrNull(s);
             if (a != null && a.isAmmoOfGun(gun, s)) hasLoose = true;
             if (s.getItem() instanceof com.tacz.guns.api.item.IAmmoBox box && box.isAmmoBoxOfGun(gun, s)) hasLoose = true;
@@ -130,6 +141,7 @@ public final class Client {
 
     public static class GridScreen extends AbstractContainerScreen<GridMenu> {
         private boolean rotated;
+        private List<GridStore.Placement> cachedPlacements = List.of(); // parsed once per frame in renderBg
         public GridScreen(GridMenu menu, Inventory inv, Component title) {
             super(menu, inv, title);
             imageWidth = menu.imageWidth(); imageHeight = menu.imageHeight();
@@ -147,6 +159,7 @@ public final class Client {
             }
             ItemStack container = menu.containerStack();
             List<GridStore.Placement> placements = GridStore.load(container);
+            cachedPlacements = placements;
             for (GridStore.Placement p : placements) {
                 int[] s = ItemSizes.sizeOf(p.stack);
                 GridMath.Rect r = GridMath.rect(p.x, p.y, s[0], s[1], p.rotated);
@@ -192,7 +205,7 @@ public final class Client {
             super.render(g, mouseX, mouseY, partial);
             int[] cell = cellAt(mouseX, mouseY);
             if (cell != null && menu.getCarried().isEmpty()) {
-                for (GridStore.Placement p : GridStore.load(menu.containerStack())) {
+                for (GridStore.Placement p : cachedPlacements) {
                     int[] s = ItemSizes.sizeOf(p.stack);
                     if (GridMath.rect(p.x, p.y, s[0], s[1], p.rotated).contains(cell[0], cell[1])) {
                         g.renderTooltip(font, p.stack, mouseX, mouseY); break;

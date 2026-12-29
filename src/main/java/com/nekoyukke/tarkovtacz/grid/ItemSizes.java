@@ -18,7 +18,15 @@ public final class ItemSizes {
         if (!stack.isEmpty()) {
             int h = Config.SIZE_OVERRIDES.get().hashCode();
             if (h != cacheHash) { CACHE.clear(); cacheHash = h; }
-            String key = BuiltInRegistries.ITEM.getKey(stack.getItem()) + "|" + stack.getTag();
+            // Key on size-relevant identity only: whole-NBT keys churn every shot
+            // (condition/queue tags) and bloat the cache.
+            IGun keyGun = IGun.getIGunOrNull(stack);
+            IAttachment keyAtt = IAttachment.getIAttachmentOrNull(stack);
+            String key = BuiltInRegistries.ITEM.getKey(stack.getItem())
+                + "|" + (keyGun != null ? keyGun.getGunId(stack) : "")
+                + "|" + (stack.getItem() instanceof com.nekoyukke.tarkovtacz.item.MagazineItem
+                        ? GunState.magFamily(stack) + ":" + GunState.magCapacity(stack) : "")
+                + "|" + (keyAtt != null ? String.valueOf(keyAtt.getAttachmentId(stack)) : "");
             int[] hit = CACHE.get(key);
             if (hit != null) return hit;
             int[] r = sizeOfUncached(stack);

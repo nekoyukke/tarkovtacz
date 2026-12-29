@@ -9,6 +9,7 @@ import com.tacz.guns.api.event.common.*;
 import com.tacz.guns.api.item.*;
 import com.tacz.guns.resource.index.CommonGunIndex;
 import com.tacz.guns.resource.pojo.data.gun.FeedType;
+import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -31,7 +32,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class Events {
     private Events() {}
     private record SlotAmmo(String ammoId, AmmoType type, String variantId, int count, boolean box) {}
-    private record Snapshot(String gunId, int totalBefore, List<GunState.Round> queueBefore, Map<Integer, SlotAmmo> slots) {}
+    private record Snapshot(ItemStack gun, String gunId, int totalBefore, List<GunState.Round> queueBefore, Map<Integer, SlotAmmo> slots) {}
     private record MagTask(ItemStack gun, String gunId, long finishTick, long startTick, boolean fast) {}
     private record ClearTask(ItemStack gun, String jam, long finishTick) {}
     private record Fired(AmmoType type, String variantId, String ammoId, String gunId, long tick) {}
@@ -40,6 +41,30 @@ public final class Events {
     private static final Map<UUID, ClearTask> CLEAR_TASKS = new ConcurrentHashMap<>();
     private static final Map<UUID, Fired> LAST_FIRED = new ConcurrentHashMap<>();
     private static final Random RNG = new Random();
+    // Task timing uses a server-global tick counter, not per-dimension gameTime
+    // (dimensions can drift after /time set, which would shift completion).
+    private static volatile long SERVER_TICKS = 0;
+    private static long now() { return SERVER_TICKS; }
+    private record MobJam(ItemStack gun, long finishTick) {}
+    private static final Map<UUID, MobJam> MOB_JAM_CLEAR = new ConcurrentHashMap<>();
+    @SubscribeEvent
+    public static void onServerTick(TickEvent.ServerTickEvent e) {
+        if (e.phase != TickEvent.Phase.END) return;
+        SERVER_TICKS++;
+        long now = SERVER_TICKS;
+        MOB_JAM_CLEAR.entrySet().removeIf(en -> {
+            if (now < en.getValue().finishTick()) return false;
+            GunState.setJam(en.getValue().gun(), null); // mobs cannot clear jams: auto-clear
+            return true;
+        });
+        if (now % 200 == 0) LAST_FIRED.entrySet().removeIf(en -> now - en.getValue().tick() > 200);
+    }
+    private static boolean jamEnabled(Profile prof) {
+        return Config.ENABLE_JAM.get() && prof != null && prof.jam;
+    }
+    private static boolean typesEnabled(Profile prof) {
+        return Config.ENABLE_AMMO_TYPES.get() && prof != null && prof.ammoTypes;
+    }
 
     private static boolean serverPlayer(LivingEntity e) { return e instanceof ServerPlayer; }
     private static String gunIdOf(ItemStack s) { IGun g = IGun.getIGunOrNull(s); return g == null ? "" : g.getGunId(s).toString(); }
@@ -67,8 +92,8 @@ public final class Events {
      */
     private static final Map<UUID, Long> LAST_MAG_PACKET = new ConcurrentHashMap<>();
     public static void requestMagReload(ServerPlayer player) {
-        if (!player.isAlive() || player.isSpectator()) return;
-        long now = player.level().getGameTime();
+        if (!player.isAlive() || player.isSpectator() || player.containerMenu != player.inventoryMenu) return;
+        long now = now();
         Long last = LAST_MAG_PACKET.get(player.getUUID());
         if (last != null && now - last < 5) return; // packet spam guard
         LAST_MAG_PACKET.put(player.getUUID(), now);
@@ -80,12 +105,12 @@ public final class Events {
         ItemStack gun = e.getGunItemStack();
         Profile prof = TarkovTacz.profileOf(gun);
         if (prof == null || !prof.enabled) return;
-        if (GunState.jam(gun) != null) { e.setCanceled(true); msg(player, "msg.tarkovtacz.jammed"); return; }
+        if (jamEnabled(prof) && GunState.jam(gun) != null) { e.setCanceled(true); msg(player, "msg.tarkovtacz.jammed"); return; }
         MagTask existing = MAG_TASKS.get(player.getUUID());
         if (existing != null) {
             e.setCanceled(true);
             if (existing.gun() != gun) return; // reloading another gun: do not fast-toggle its task
-            long now0 = player.level().getGameTime();
+            long now0 = now();
             if (!existing.fast() && now0 - existing.startTick() >= 10) { // double-tap: faster, old mag dropped
                 long now = now0;
                 long remaining = Math.max(1, existing.finishTick() - now);
@@ -96,7 +121,7 @@ public final class Events {
             return;
         }
         boolean magazineFeed = Config.ENABLE_MAGAZINES.get() && prof.magazine && "magazine".equals(prof.feed)
-            && !player.getAbilities().instabuild;
+            && !player.getAbilities().instabuild && !GunState.isExplosiveCaliber(caliberOf(gun));
         if (magazineFeed) {
             ItemStack candidate = findMagazine(player, gun, prof, false);
             if (candidate.isEmpty() && !Config.MAG_FALLBACK_LOOSE.get()) {
@@ -121,45 +146,60 @@ public final class Events {
                 int cap = GunState.magCapacity(candidate);
                 double capFactor = cap >= 100 ? 1.6 : cap >= 60 ? 1.3 : cap >= 40 ? 1.1 : 1.0;
                 long ticks = Math.max(10, Math.round(seconds * 20 * prof.reloadMul * capFactor));
-                long now = player.level().getGameTime();
+                long now = now();
                 MAG_TASKS.put(player.getUUID(), new MagTask(gun, gunIdOf(gun), now + ticks, now, false));
                 player.level().playSound(null, player.blockPosition(), SoundEvents.CROSSBOW_LOADING_START, SoundSource.PLAYERS, 0.6f, 0.8f);
                 return;
             }
         }
-        // internal feed: snapshot inventory ammo for queue reconstruction at finish
+        // internal feed: snapshot inventory ammo for queue reconstruction at finish.
+        // Slot -1 is the offhand (TaCZ may consume from there); the gun stack
+        // identity is kept so the queue cannot land on a second gun of same type.
+        if (GunState.isExplosiveCaliber(caliberOf(gun))) { SNAPSHOTS.remove(player.getUUID()); return; }
+        SNAPSHOTS.put(player.getUUID(), new Snapshot(gun, gunIdOf(gun), TarkovTacz.totalRounds(gun),
+            GunState.resync(GunState.queue(gun), TarkovTacz.totalRounds(gun), caliberOf(gun)),
+            snapshotSlots(player, gun)));
+    }
+
+    private static Map<Integer, SlotAmmo> snapshotSlots(ServerPlayer player, ItemStack gun) {
         Map<Integer, SlotAmmo> slots = new HashMap<>();
         List<ItemStack> items = player.getInventory().items;
-        for (int i = 0; i < items.size(); i++) {
-            ItemStack s = items.get(i);
+        for (int i = -1; i < items.size(); i++) {
+            ItemStack s = i < 0 ? player.getOffhandItem() : items.get(i);
             IAmmo a = IAmmo.getIAmmoOrNull(s);
             if (a != null && a.isAmmoOfGun(gun, s)) slots.put(i, new SlotAmmo(String.valueOf(a.getAmmoId(s)), GunState.ammoTypeOf(s), GunState.variantOf(s, String.valueOf(a.getAmmoId(s))).id(), s.getCount(), false));
             IAmmoBox box = s.getItem() instanceof IAmmoBox b ? b : null;
             if (box != null && box.isAmmoBoxOfGun(gun, s)) slots.put(i, new SlotAmmo(String.valueOf(box.getAmmoId(s)), AmmoType.FMJ, AmmoVariants.representative(String.valueOf(box.getAmmoId(s)), AmmoType.FMJ).id(), box.getAmmoCount(s), true));
         }
-        SNAPSHOTS.put(player.getUUID(), new Snapshot(gunIdOf(gun), TarkovTacz.totalRounds(gun),
-            GunState.resync(GunState.queue(gun), TarkovTacz.totalRounds(gun), caliberOf(gun)), slots));
+        return slots;
     }
-
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void onFinishReload(GunFinishReloadEvent e) {
         if (e.getLogicalSide().isClient() || !(e.getEntity() instanceof ServerPlayer player)) return;
-        Snapshot snap = SNAPSHOTS.remove(player.getUUID());
         ItemStack gun = e.getGunItemStack();
         Profile prof = TarkovTacz.profileOf(gun);
-        if (prof == null || !prof.enabled) return;
-        boolean typesEnabled = Config.ENABLE_AMMO_TYPES.get() && prof.ammoTypes;
+        if (prof == null || !prof.enabled) { SNAPSHOTS.remove(player.getUUID()); return; }
+        if (GunState.isExplosiveCaliber(caliberOf(gun))) {
+            SNAPSHOTS.remove(player.getUUID());
+            GunState.setQueue(gun, List.of()); // grenade/rocket: no variant queue at all
+            return;
+        }
+        Snapshot snap = SNAPSHOTS.get(player.getUUID());
+        boolean typesEnabled = typesEnabled(prof);
         List<GunState.Round> queue;
-        if (!typesEnabled || snap == null || !snap.gunId().equals(gunIdOf(gun))) {
+        if (!typesEnabled || snap == null || snap.gun() != gun || !snap.gunId().equals(gunIdOf(gun))) {
+            SNAPSHOTS.remove(player.getUUID());
             queue = GunState.resync(GunState.queue(gun), TarkovTacz.totalRounds(gun), caliberOf(gun));
         } else {
             List<GunState.Round> consumed = new ArrayList<>();
             List<ItemStack> items = player.getInventory().items;
-            for (Map.Entry<Integer, SlotAmmo> en : snap.slots().entrySet()) {
+            List<Map.Entry<Integer, SlotAmmo>> ordered = new ArrayList<>(snap.slots().entrySet());
+            ordered.sort(Comparator.comparingInt(en -> en.getKey() < 0 ? Integer.MAX_VALUE : en.getKey()));
+            for (Map.Entry<Integer, SlotAmmo> en : ordered) {
                 int idx = en.getKey(); SlotAmmo before = en.getValue();
                 int nowCount = 0;
                 if (idx < items.size()) {
-                    ItemStack s = items.get(idx);
+                    ItemStack s = idx < 0 ? player.getOffhandItem() : items.get(idx);
                     if (before.box()) {
                         IAmmoBox box = s.getItem() instanceof IAmmoBox b ? b : null;
                         if (box != null && before.ammoId().equals(String.valueOf(box.getAmmoId(s)))) nowCount = box.getAmmoCount(s);
@@ -194,7 +234,20 @@ public final class Events {
                 total = capTotal;
             }
         }
-        GunState.setQueue(gun, GunState.resync(queue, total, caliberOf(gun)));
+        List<GunState.Round> finalQueue = GunState.resync(queue, total, caliberOf(gun));
+        GunState.setQueue(gun, finalQueue);
+        // Shell-by-shell reloads may fire finish per shell: keep the snapshot
+        // (refreshed) while the gun is below capacity and matching ammo remains,
+        // so later shells keep their variant instead of padding FMJ. The next
+        // GunReloadEvent overwrites it; death/logout cleanup removes it.
+        if (typesEnabled && snap != null && snap.gun() == gun) {
+            int capTotal = TarkovTacz.indexOf(gun).map(i -> i.getGunData().getAmmoAmount()).orElse(total)
+                + ((IGun.getIGunOrNull(gun) != null && IGun.getIGunOrNull(gun).hasBulletInBarrel(gun)) ? 1 : 0);
+            Map<Integer, SlotAmmo> remaining = snapshotSlots(player, gun);
+            if (total < capTotal && !remaining.isEmpty())
+                SNAPSHOTS.put(player.getUUID(), new Snapshot(gun, snap.gunId(), total, finalQueue, remaining));
+            else SNAPSHOTS.remove(player.getUUID());
+        }
     }
 
     /** Find best fitting magazine (fullest). peekOnly=false still does not remove it. */
@@ -227,8 +280,17 @@ public final class Events {
     }
     private static void returnMagazine(ServerPlayer player, ItemStack mag) {
         if (player.getInventory().add(mag)) return;
-        if (Config.DROP_OLD_MAG_IF_FULL.get()) player.drop(mag, false);
-        else TarkovTacz.giveOrDrop(player, mag);
+        if (player.getOffhandItem().isEmpty()) {
+            player.setItemSlot(net.minecraft.world.entity.EquipmentSlot.OFFHAND, mag);
+            return;
+        }
+        // completeMagSwap pre-checks space when dropping is disabled, so
+        // reaching here with the config off should not happen; never vanish.
+        player.drop(mag, false);
+    }
+    private static int currentMagRounds(ItemStack gun) {
+        IGun g = IGun.getIGunOrNull(gun);
+        return Math.max(0, TarkovTacz.totalRounds(gun) - (g != null && g.hasBulletInBarrel(gun) ? 1 : 0));
     }
     private static void completeMagSwap(ServerPlayer player, MagTask task) {
         ItemStack gun = task.gun();
@@ -236,6 +298,20 @@ public final class Events {
         if (prof == null) return;
         ItemStack candidate = findMagazine(player, gun, prof, false);
         if (candidate.isEmpty()) { msg(player, "msg.tarkovtacz.no_magazine", prof.family); return; }
+        // Re-validate at completion: state may have changed during the swap timer.
+        if (GunState.queue(candidate).size() <= currentMagRounds(gun)) {
+            msg(player, "msg.tarkovtacz.no_better_magazine"); return;
+        }
+        if (GunState.magCapacity(candidate) > prof.capFor(prof.family)) {
+            msg(player, "msg.tarkovtacz.mag_over_capacity", prof.capFor(prof.family)); return;
+        }
+        boolean willReturnOld = !GunState.magFamilyInGun(gun).isEmpty() || currentMagRounds(gun) > 0;
+        boolean spaceAfterExtract = player.getInventory().getFreeSlot() >= 0
+            || player.getOffhandItem().isEmpty() || player.getOffhandItem() == candidate
+            || player.getInventory().items.contains(candidate);
+        if (willReturnOld && !task.fast() && !Config.DROP_OLD_MAG_IF_FULL.get() && !spaceAfterExtract) {
+            msg(player, "msg.tarkovtacz.no_space_old_mag"); return; // abort: nothing moved
+        }
         ItemStack newMag = candidate.copy();
         if (!extractMagazine(player, candidate)) return; // vanished: abort, nothing lost
         int total = TarkovTacz.totalRounds(gun);
@@ -245,8 +321,12 @@ public final class Events {
         List<GunState.Round> oldMagQueue = barrel && !oldQueue.isEmpty() ? oldQueue.subList(1, oldQueue.size()) : oldQueue;
         String oldFamily = GunState.magFamilyInGun(gun);
         if (!oldFamily.isEmpty() || !oldMagQueue.isEmpty()) {
-            ItemStack oldMag = TarkovTacz.makeMagazine(oldFamily.isEmpty() ? prof.family : oldFamily,
-                Math.max(GunState.magCapacityInGun(gun), Math.max(1, oldMagQueue.size())));
+            String oldFam = oldFamily.isEmpty() ? prof.family : oldFamily;
+            // Clamp regenerated capacity to the family/profile cap (NBT must not
+            // resurrect an over-cap magazine), but never below the rounds inside.
+            int oldCap = Math.max(oldMagQueue.size(),
+                Math.min(GunState.magCapacityInGun(gun), prof.capFor(oldFam)));
+            ItemStack oldMag = TarkovTacz.makeMagazine(oldFam, Math.max(1, oldCap));
             GunState.setQueue(oldMag, new ArrayList<>(oldMagQueue));
             if (!oldMagQueue.isEmpty()) GunState.tag(oldMag).putString("ammoId", oldMagQueue.get(0).ammoId());
             GunState.setCondition(oldMag, GunState.magConditionInGun(gun));
@@ -257,9 +337,19 @@ public final class Events {
                 if (dropped != null) dropped.setPickUpDelay(Config.DROPPED_MAG_PICKUP_DELAY.get());
             } else returnMagazine(player, oldMag);
         }
+        List<GunState.Round> newMagQueue = GunState.queue(newMag);
+        if (newMagQueue.size() > GunState.magCapacity(newMag)) {
+            // Overfilled magazine (NBT): excess rounds return as loose ammo, not lost.
+            List<GunState.Round> excess = newMagQueue.subList(GunState.magCapacity(newMag), newMagQueue.size());
+            Map<String, Integer> grouped = new LinkedHashMap<>();
+            for (GunState.Round r : excess) grouped.merge(r.encode(), 1, Integer::sum);
+            grouped.forEach((k, n) -> { GunState.Round r = GunState.Round.decode(k);
+                TarkovTacz.giveOrDrop(player, TarkovTacz.makeAmmoVariant(r.ammoId(), r.variant(), n)); });
+            newMagQueue = new ArrayList<>(newMagQueue.subList(0, GunState.magCapacity(newMag)));
+        }
         List<GunState.Round> newQueue = new ArrayList<>();
         if (barrel && !oldQueue.isEmpty()) newQueue.add(oldQueue.get(0));
-        newQueue.addAll(GunState.queue(newMag));
+        newQueue.addAll(newMagQueue);
         GunState.setQueue(gun, newQueue);
         GunState.tag(gun).putString("magFamily", GunState.magFamily(newMag));
         GunState.tag(gun).putInt("magCapacity", GunState.magCapacity(newMag));
@@ -267,7 +357,7 @@ public final class Events {
         GunState.tag(gun).putBoolean("checked", false);
         TarkovTacz.syncCounts(gun, newQueue.size());
         player.level().playSound(null, player.blockPosition(), SoundEvents.CROSSBOW_LOADING_END, SoundSource.PLAYERS, 0.7f, 0.9f);
-        msg(player, "msg.tarkovtacz.mag_swapped", GunState.queue(newMag).size());
+        msg(player, "msg.tarkovtacz.mag_swapped", newMagQueue.size());
         player.getInventory().setChanged();
     }
 
@@ -283,18 +373,21 @@ public final class Events {
             MagTask task = MAG_TASKS.get(sp.getUUID());
             if (task != null && task.gun() == gun) { e.setCanceled(true); return; } // hands are busy swapping mags
         }
-        if (GunState.jam(gun) != null) {
+        if (jamEnabled(prof) && GunState.jam(gun) != null) {
             e.setCanceled(true);
             if (shooter instanceof ServerPlayer p) { msg(p, "msg.tarkovtacz.jammed"); click(p); }
+            else if (shooter != null) MOB_JAM_CLEAR.putIfAbsent(shooter.getUUID(),
+                new MobJam(gun, now() + 60)); // pre-existing mob jam: auto-clear
             return;
         }
-        if (!Config.ENABLE_JAM.get() || !prof.jam) return;
+        if (!jamEnabled(prof)) return;
         if (!(shooter instanceof Player) && !Config.APPLY_TO_MOBS.get()) return;
         if (GunState.isExplosiveCaliber(caliberOf(gun))) return;
         if (TarkovTacz.totalRounds(gun) <= 0) return; // dry click cannot jam
         if (shooter instanceof Player p && p.getAbilities().instabuild) return;
         List<GunState.Round> q = GunState.queue(gun);
-        double nextJamMul = (q.isEmpty() || !Config.ENABLE_AMMO_TYPES.get() || !prof.ammoTypes) ? 1.0 : q.get(0).variant().jamMultiplier();
+        boolean headMatchesCaliber = !q.isEmpty() && q.get(0).ammoId().equals(caliberOf(gun));
+        double nextJamMul = (!headMatchesCaliber || !typesEnabled(prof)) ? 1.0 : q.get(0).variant().jamMultiplier();
         double chance = JamMath.chance(Config.JAM_BASE.get(), Config.JAM_CONDITION_FACTOR.get(), Config.JAM_HEAT_FACTOR.get(),
             GunState.condition(gun), GunState.heat(gun), GunState.magConditionInGun(gun), nextJamMul,
             GunState.magCapacityInGun(gun), prof.jamMul);
@@ -303,6 +396,8 @@ public final class Events {
             GunState.setJam(gun, type.name().toLowerCase());
             e.setCanceled(true);
             if (shooter instanceof ServerPlayer p) { msg(p, "msg.tarkovtacz.jam_occurred", type.name().toLowerCase()); click(p); }
+            else if (shooter != null) MOB_JAM_CLEAR.put(shooter.getUUID(),
+                new MobJam(gun, now() + type.clearTicks));
         }
     }
     private static void click(ServerPlayer p) {
@@ -314,11 +409,23 @@ public final class Events {
         ItemStack gun = e.getGunItemStack();
         Profile prof = TarkovTacz.profileOf(gun);
         if (prof == null || !prof.enabled) return;
+        if (GunState.isExplosiveCaliber(caliberOf(gun))) return; // no variant queue/wear/heat for grenades/rockets
+        LivingEntity shooter = e.getShooter();
+        if (shooter != null && !(shooter instanceof Player) && !Config.APPLY_TO_MOBS.get()) return;
+        if (shooter instanceof Player p && p.getAbilities().instabuild) {
+            LAST_FIRED.remove(p.getUUID()); // creative: queue/wear/heat untouched, no variant damage
+            return;
+        }
         List<GunState.Round> q = GunState.queue(gun);
         AmmoVariants.Variant fired = AmmoVariants.representative(caliberOf(gun), AmmoType.FMJ);
         String firedAmmoId = caliberOf(gun);
         IGun iGun = IGun.getIGunOrNull(gun);
-        if (!q.isEmpty()) { GunState.Round r = q.remove(0); fired = r.variant(); firedAmmoId = r.ammoId(); }
+        if (!q.isEmpty()) {
+            GunState.Round r = q.remove(0);
+            if (r.ammoId().equals(caliberOf(gun))) { fired = r.variant(); firedAmmoId = r.ammoId(); }
+            // else: caliber was switched while loaded (e.g. Arcana): old variant
+            // performance must not apply; fall back to FMJ of the current caliber.
+        }
         else if (iGun != null && iGun.useInventoryAmmo(gun) && e.getShooter() instanceof Player p) {
             // inventory-fed gun with no queue: the round came from loose ammo
             ItemStack loose = TarkovTacz.findLooseAmmo(p, caliberOf(gun));
@@ -328,8 +435,8 @@ public final class Events {
         GunState.setCondition(gun, GunState.condition(gun) - Config.CONDITION_WEAR.get() * prof.wearMul);
         GunState.setHeat(gun, GunState.heat(gun) + Config.HEAT_PER_SHOT.get());
         GunState.tag(gun).putDouble("magCondition", Math.max(0, GunState.magConditionInGun(gun) - 0.005));
-        if (e.getShooter() != null && (e.getShooter() instanceof Player || Config.APPLY_TO_MOBS.get()))
-            LAST_FIRED.put(e.getShooter().getUUID(), new Fired(fired.type(), fired.id(), firedAmmoId, gunIdOf(gun), e.getShooter().level().getGameTime()));
+        if (shooter != null)
+            LAST_FIRED.put(shooter.getUUID(), new Fired(fired.type(), fired.id(), firedAmmoId, gunIdOf(gun), now()));
         GunState.tag(gun).putBoolean("checked", false); // count changed: re-check to know exactly
     }
     @SubscribeEvent(priority = EventPriority.LOWEST)
@@ -339,7 +446,8 @@ public final class Events {
         if (attacker == null || !Config.ENABLE_AMMO_TYPES.get()) return;
         if (!(attacker instanceof Player) && !Config.APPLY_TO_MOBS.get()) return;
         Fired fired = LAST_FIRED.get(attacker.getUUID());
-        if (fired == null || attacker.level().getGameTime() - fired.tick() > 100) return;
+        if (fired == null || now() - fired.tick() > 100) return;
+        if (GunState.isExplosiveCaliber(fired.ammoId())) return; // grenade/rocket damage untouched
         if (!fired.gunId().equals(String.valueOf(e.getGunId()))) return;
         Profile prof = profileByGunId(fired.gunId());
         if (prof != null && (!prof.enabled || !prof.ammoTypes)) return;
@@ -370,10 +478,12 @@ public final class Events {
     private record CheckTask(ItemStack stack, long finishTick) {}
     private static final Map<UUID, CheckTask> CHECK_TASKS = new ConcurrentHashMap<>();
     public static void startMagCheck(ServerPlayer player) {
+        if (!player.isAlive() || player.isSpectator() || player.containerMenu != player.inventoryMenu) return;
         ItemStack hand = player.getMainHandItem();
         if (IGun.getIGunOrNull(hand) == null && !(hand.getItem() instanceof MagazineItem)) return;
+        if (hand.getItem() instanceof MagazineItem && !Config.ENABLE_MAGAZINES.get()) return;
         if (CHECK_TASKS.containsKey(player.getUUID())) return;
-        CHECK_TASKS.put(player.getUUID(), new CheckTask(hand, player.level().getGameTime() + 20));
+        CHECK_TASKS.put(player.getUUID(), new CheckTask(hand, now() + 20));
         msg(player, "msg.tarkovtacz.mag_checking");
     }
     private static void processMagCheck(ServerPlayer player, long now) {
@@ -396,6 +506,7 @@ public final class Events {
     }
 
     public static void startClearJam(ServerPlayer player) {
+        if (!player.isAlive() || player.isSpectator() || player.containerMenu != player.inventoryMenu) return;
         ItemStack gun = player.getMainHandItem();
         String jam = GunState.jam(gun);
         if (jam == null || IGun.getIGunOrNull(gun) == null) return;
@@ -403,7 +514,7 @@ public final class Events {
         int ticks;
         try { ticks = JamMath.JamType.valueOf(jam.toUpperCase()).clearTicks; }
         catch (IllegalArgumentException ex) { GunState.setJam(gun, null); return; } // corrupt jam tag: clear it
-        CLEAR_TASKS.put(player.getUUID(), new ClearTask(gun, jam, player.level().getGameTime() + ticks));
+        CLEAR_TASKS.put(player.getUUID(), new ClearTask(gun, jam, now() + ticks));
         msg(player, "msg.tarkovtacz.clearing_jam", jam);
     }
     private static void completeClearJam(ServerPlayer player, ClearTask task) {
@@ -425,7 +536,7 @@ public final class Events {
     @SubscribeEvent
     public static void onPlayerTick(TickEvent.PlayerTickEvent e) {
         if (e.phase != TickEvent.Phase.END || !(e.player instanceof ServerPlayer player)) return;
-        long now = player.level().getGameTime();
+        long now = now();
         processStarter(player);
         processMagCheck(player, now);
         MagTask mag = MAG_TASKS.get(player.getUUID());
@@ -446,7 +557,7 @@ public final class Events {
             if (player.getMainHandItem() != clear.gun() || player.isDeadOrDying()) CLEAR_TASKS.remove(player.getUUID());
             else if (now >= clear.finishTick()) { CLEAR_TASKS.remove(player.getUUID()); completeClearJam(player, clear); }
         }
-        if (now % 20 == 0) { // cooling (all slots, incl. offhand)
+        if ((now + player.getId()) % 20 == 0) { // cooling (all slots, incl. offhand)
             var inv = player.getInventory();
             for (int i = 0; i < inv.getContainerSize(); i++) {
                 ItemStack s = inv.getItem(i);
@@ -461,14 +572,18 @@ public final class Events {
         ItemStack stack = e.getItemStack();
         if (IGun.getIGunOrNull(stack) != null) {
             Profile prof = TarkovTacz.profileOf(stack);
-            List<GunState.Round> q = GunState.queue(stack);
-            e.getToolTip().add(Component.translatable("tooltip.tarkovtacz.next_round", q.isEmpty() ? "-" : q.get(0).variant().displayName()));
+            if (typesEnabled(prof)) {
+                GunState.Round head = GunState.headRound(stack);
+                e.getToolTip().add(Component.translatable("tooltip.tarkovtacz.next_round",
+                    head == null ? "-" : head.variant().displayName()));
+            }
             e.getToolTip().add(Component.translatable("tooltip.tarkovtacz.condition", String.format("%.0f", GunState.condition(stack))));
             if (prof != null) e.getToolTip().add(Component.translatable("tooltip.tarkovtacz.feed_family",
                 prof.feed, "magazine".equals(prof.feed) ? prof.family : "-"));
             String jam = GunState.jam(stack);
-            if (jam != null) e.getToolTip().add(Component.translatable("tooltip.tarkovtacz.jammed", jam));
-        } else if (IAmmo.getIAmmoOrNull(stack) != null) {
+            if (jam != null && jamEnabled(prof)) e.getToolTip().add(Component.translatable("tooltip.tarkovtacz.jammed", jam));
+        } else if (IAmmo.getIAmmoOrNull(stack) != null && Config.ENABLE_AMMO_TYPES.get()
+                && !GunState.isExplosiveCaliber(String.valueOf(IAmmo.getIAmmoOrNull(stack).getAmmoId(stack)))) {
             String caliber = String.valueOf(IAmmo.getIAmmoOrNull(stack).getAmmoId(stack));
             AmmoVariants.Variant v = GunState.variantOf(stack, caliber);
             e.getToolTip().add(Component.translatable("tooltip.tarkovtacz.ammo_variant", v.displayName()));
@@ -497,24 +612,46 @@ public final class Events {
             return (net.minecraft.nbt.CompoundTag) persistentDataMethod.invoke(p);
         } catch (Exception ex) { throw new IllegalStateException("getPersistentData unavailable", ex); }
     }
+    private static void stashPouch(ServerPlayer player, ItemStack pouch) {
+        var data = persistentData(player);
+        net.minecraft.nbt.ListTag stash = data.contains(POUCH_STASH_KEY)
+            ? data.getList(POUCH_STASH_KEY, net.minecraft.nbt.Tag.TAG_COMPOUND) : new net.minecraft.nbt.ListTag();
+        stash.add(pouch.save(new net.minecraft.nbt.CompoundTag()));
+        data.put(POUCH_STASH_KEY, stash);
+    }
+    @SubscribeEvent
+    public static void onDeath(LivingDeathEvent e) {
+        // Cursor-carried items are not in LivingDropsEvent; the menu drops them
+        // on close. Stash a carried secure pouch here so it is kept like the rest.
+        if (!(e.getEntity() instanceof ServerPlayer player) || !Config.SECURE_POUCH_KEEP.get()) return;
+        ItemStack carried = player.containerMenu.getCarried();
+        if (carried.getItem() instanceof ContainerItem ci && ci.secure) {
+            stashPouch(player, carried);
+            player.containerMenu.setCarried(ItemStack.EMPTY);
+        }
+    }
     @SubscribeEvent
     public static void onDrops(LivingDropsEvent e) {
         if (!(e.getEntity() instanceof ServerPlayer player) || !Config.SECURE_POUCH_KEEP.get()) return;
-        net.minecraft.nbt.ListTag stash = new net.minecraft.nbt.ListTag();
+        List<ItemStack> pouches = new ArrayList<>();
         e.getDrops().removeIf(drop -> {
             if (drop.getItem().getItem() instanceof ContainerItem ci && ci.secure) {
-                stash.add(drop.getItem().save(new net.minecraft.nbt.CompoundTag()));
+                pouches.add(drop.getItem());
                 return true;
             }
             return false;
         });
-        if (!stash.isEmpty()) persistentData(player).put(POUCH_STASH_KEY, stash);
+        for (ItemStack pouch : pouches) stashPouch(player, pouch);
+    }
+    private static void clearPlayerState(UUID uuid) {
+        SNAPSHOTS.remove(uuid); MAG_TASKS.remove(uuid); CLEAR_TASKS.remove(uuid);
+        LAST_FIRED.remove(uuid); CHECK_TASKS.remove(uuid); PENDING_STARTER.remove(uuid);
+        LAST_MAG_PACKET.remove(uuid);
     }
     @SubscribeEvent
     public static void onClone(PlayerEvent.Clone e) {
         // transient per-player state must not leak across death/respawn
-        UUID uuid = e.getOriginal().getUUID();
-        SNAPSHOTS.remove(uuid); MAG_TASKS.remove(uuid); CLEAR_TASKS.remove(uuid); LAST_FIRED.remove(uuid);
+        clearPlayerState(e.getOriginal().getUUID());
         if (!e.isWasDeath()) return;
         var data = persistentData(e.getOriginal());
         if (!data.contains(POUCH_STASH_KEY)) return;
@@ -528,13 +665,36 @@ public final class Events {
     }
     @SubscribeEvent
     public static void onLogin(PlayerEvent.PlayerLoggedInEvent e) {
-        if (e.getEntity() instanceof ServerPlayer sp && AmmoVariants.sourceJson() != null)
-            com.nekoyukke.tarkovtacz.net.Net.sendVariants(sp, AmmoVariants.sourceJson());
+        if (e.getEntity() instanceof ServerPlayer sp) {
+            if (AmmoVariants.sourceJson() != null)
+                com.nekoyukke.tarkovtacz.net.Net.sendVariants(sp, AmmoVariants.sourceJson());
+            for (int i = 0; i < sp.getInventory().getContainerSize(); i++)
+                trimOverCapacity(sp, sp.getInventory().getItem(i));
+        }
+    }
+    /** Internal-feed gun above base capacity (extended-mag attachment, or a
+     *  reload that never reached finish): trim and return excess rounds. */
+    private static void trimOverCapacity(ServerPlayer player, ItemStack gun) {
+        if (!Config.DISABLE_EXTENDED_MAG_ATTACHMENT.get() || IGun.getIGunOrNull(gun) == null) return;
+        Profile prof = TarkovTacz.profileOf(gun);
+        if (prof == null || !prof.enabled || "magazine".equals(prof.feed)) return;
+        if (GunState.isExplosiveCaliber(caliberOf(gun))) return;
+        int total = TarkovTacz.totalRounds(gun);
+        int baseCap = TarkovTacz.indexOf(gun).map(i -> i.getGunData().getAmmoAmount()).orElse(total);
+        IGun iGun = IGun.getIGunOrNull(gun);
+        int capTotal = baseCap + ((iGun != null && iGun.hasBulletInBarrel(gun)) ? 1 : 0);
+        if (total <= capTotal) return;
+        List<GunState.Round> full = GunState.resync(GunState.queue(gun), total, caliberOf(gun));
+        Map<String, Integer> grouped = new LinkedHashMap<>();
+        for (GunState.Round r : full.subList(capTotal, full.size())) grouped.merge(r.encode(), 1, Integer::sum);
+        grouped.forEach((k, n) -> { GunState.Round r = GunState.Round.decode(k);
+            TarkovTacz.giveOrDrop(player, TarkovTacz.makeAmmoVariant(r.ammoId(), r.variant(), n)); });
+        GunState.setQueue(gun, new ArrayList<>(full.subList(0, capTotal)));
+        TarkovTacz.syncCounts(gun, capTotal);
     }
     @SubscribeEvent
     public static void onLogout(PlayerEvent.PlayerLoggedOutEvent e) {
-        UUID uuid = e.getEntity().getUUID();
-        SNAPSHOTS.remove(uuid); MAG_TASKS.remove(uuid); CLEAR_TASKS.remove(uuid); LAST_FIRED.remove(uuid);
+        clearPlayerState(e.getEntity().getUUID());
     }
 
     private static void msg(ServerPlayer p, String key, Object... args) {
@@ -545,29 +705,29 @@ public final class Events {
     @SubscribeEvent
     public static void onCommands(RegisterCommandsEvent e) {
         var root = Commands.literal(TarkovTacz.MODID);
-        root.then(Commands.literal("inspect").requires(s -> s.hasPermission(2)).executes(ctx -> inspect(ctx.getSource().getPlayerOrException(), null))
+        root.then(Commands.literal("inspect").requires(s -> s.hasPermission(2)).executes(ctx -> inspect(ctx.getSource(), null))
             .then(Commands.argument("namespace", StringArgumentType.word())
-                .executes(ctx -> inspect(ctx.getSource().getPlayerOrException(), StringArgumentType.getString(ctx, "namespace")))));
+                .executes(ctx -> inspect(ctx.getSource(), StringArgumentType.getString(ctx, "namespace")))));
         root.then(Commands.literal("dump").requires(s -> s.hasPermission(2))
-            .executes(ctx -> dump(ctx.getSource().getPlayerOrException())));
+            .executes(ctx -> dump(ctx.getSource())));
         var ammoCmd = Commands.literal("ammo");
         ammoCmd.then(Commands.literal("list").requires(s -> s.hasPermission(2))
-            .executes(ctx -> ammoList(ctx.getSource().getPlayerOrException(), null))
+            .executes(ctx -> ammoList(ctx.getSource(), null))
             .then(Commands.argument("caliber", StringArgumentType.string())
-                .executes(ctx -> ammoList(ctx.getSource().getPlayerOrException(),
+                .executes(ctx -> ammoList(ctx.getSource(),
                     StringArgumentType.getString(ctx, "caliber")))));
         ammoCmd.then(Commands.literal("reload").requires(s -> s.hasPermission(2))
             .executes(ctx -> {
-                ServerPlayer p = ctx.getSource().getPlayerOrException();
+                CommandSourceStack src = ctx.getSource(); // console-usable
                 java.nio.file.Path file = AmmoVariants.configFile();
-                if (file == null) { p.sendSystemMessage(Component.literal("[tarkovtacz] no config file")); return 0; }
+                if (file == null) { src.sendSystemMessage(Component.literal("[tarkovtacz] no config file")); return 0; }
                 String err = AmmoVariants.loadFromFile(file);
                 if (err != null) {
-                    p.sendSystemMessage(Component.literal("[tarkovtacz] ammo_variants.json error (old definitions kept): " + err));
+                    src.sendSystemMessage(Component.literal("[tarkovtacz] ammo_variants.json error (old definitions kept): " + err));
                     return 0;
                 }
                 com.nekoyukke.tarkovtacz.net.Net.broadcastVariants(AmmoVariants.sourceJson());
-                p.sendSystemMessage(Component.literal("[tarkovtacz] reloaded " + AmmoVariants.all().size() + " ammo variants"));
+                src.sendSystemMessage(Component.literal("[tarkovtacz] reloaded " + AmmoVariants.all().size() + " ammo variants"));
                 return 1;
             }));
         ammoCmd.then(Commands.literal("give").requires(s -> s.hasPermission(2))
@@ -604,13 +764,19 @@ public final class Events {
                 if (iAmmo == null || GunState.isExplosiveCaliber(String.valueOf(iAmmo.getAmmoId(hand)))) {
                     msg(p, "msg.tarkovtacz.hold_ammo"); return 0;
                 }
+                if (!Config.ENABLE_AMMO_TYPES.get()) {
+                    p.sendSystemMessage(Component.literal("[tarkovtacz] ammo types disabled in config"));
+                    return 0;
+                }
                 String caliber = String.valueOf(iAmmo.getAmmoId(hand));
                 String arg = StringArgumentType.getString(ctx, "type");
                 // accept either a generic type (ap/hp/...) or a variant id (m855a1); unknown = error, not FMJ
-                var variant = AmmoVariants.resolve(caliber, arg, AmmoType.byId(arg));
                 boolean generic = java.util.Arrays.stream(AmmoType.values()).anyMatch(t -> t.id.equalsIgnoreCase(arg));
-                if (!generic && !variant.id().equalsIgnoreCase(arg)) {
-                    p.sendSystemMessage(Component.literal("[tarkovtacz] unknown ammo type/variant '" + arg + "'"));
+                var variant = generic ? AmmoVariants.representativeOrNull(caliber, AmmoType.byId(arg))
+                                      : AmmoVariants.resolve(caliber, arg, AmmoType.FMJ);
+                if (variant == null || (!generic && !variant.id().equalsIgnoreCase(arg))) {
+                    p.sendSystemMessage(Component.literal("[tarkovtacz] unknown ammo type/variant '" + arg
+                        + "' for " + caliber));
                     return 0;
                 }
                 GunState.setVariant(hand, variant);
@@ -631,7 +797,7 @@ public final class Events {
             })));
         e.getDispatcher().register(root);
     }
-    private static int ammoList(ServerPlayer p, String caliberFilter) {
+    private static int ammoList(CommandSourceStack p, String caliberFilter) {
         Map<String, List<AmmoVariants.Variant>> byCaliber = new TreeMap<>();
         for (AmmoVariants.Variant v : AmmoVariants.all())
             byCaliber.computeIfAbsent(v.caliber(), k -> new ArrayList<>()).add(v);
@@ -658,11 +824,12 @@ public final class Events {
     private static String describeGun(ResourceLocation gunId, CommonGunIndex idx) {
         String caliber = String.valueOf(idx.getGunData().getAmmoId());
         String feed = idx.getGunData().getReloadData().getType() == FeedType.MAGAZINE ? "magazine" : "internal";
+        if (!Config.ENABLE_MAGAZINES.get()) feed = "internal"; // reflect system OFF
         Profile prof = Profile.resolve(gunId.toString(), gunId.getPath(), caliber, feed);
         return gunId + " type=" + idx.getType() + " caliber=" + caliber + " feed=" + prof.feed
             + " family=" + ("magazine".equals(prof.feed) ? prof.family : "-") + " rule=" + prof.familyRule;
     }
-    private static int inspect(ServerPlayer p, String namespace) {
+    private static int inspect(CommandSourceStack p, String namespace) {
         var guns = allGuns();
         Map<String, Integer> byNs = new TreeMap<>();
         Set<String> calibers = new TreeSet<>();
@@ -672,6 +839,9 @@ public final class Events {
         }
         boolean arcana = net.minecraftforge.fml.ModList.get().getMods().stream()
             .anyMatch(m -> m.getModId().toLowerCase().contains("arcana"));
+        p.sendSystemMessage(Component.literal("[tarkovtacz] systems grid=" + Config.ENABLE_GRID.get()
+            + " ammoTypes=" + Config.ENABLE_AMMO_TYPES.get() + " jam=" + Config.ENABLE_JAM.get()
+            + " magazines=" + Config.ENABLE_MAGAZINES.get()));
         p.sendSystemMessage(Component.literal("[tarkovtacz] guns=" + guns.size() + " namespaces=" + byNs
             + " calibers=" + calibers.size() + " arcana=" + arcana));
         Map<String, Integer> variantCounts = new TreeMap<>();
@@ -686,16 +856,21 @@ public final class Events {
         }
         return 1;
     }
-    private static int dump(ServerPlayer p) {
+    private static int dump(CommandSourceStack p) {
         try {
             Path dir = net.minecraftforge.fml.loading.FMLPaths.CONFIGDIR.get();
             Path file = dir.resolve("tarkovtacz-dump.txt");
             StringBuilder sb = new StringBuilder();
+            sb.append("# systems grid=").append(Config.ENABLE_GRID.get())
+              .append(" ammoTypes=").append(Config.ENABLE_AMMO_TYPES.get())
+              .append(" jam=").append(Config.ENABLE_JAM.get())
+              .append(" magazines=").append(Config.ENABLE_MAGAZINES.get()).append('\n');
             sb.append("# tarkovtacz control dump. Copy lines into config profiles to override.\n");
             sb.append("# format: <gunId>;family=<family>;feed=magazine|internal;jamMul=1.0;damageMul=1.0\n");
             for (var en : allGuns()) {
                 String caliber = String.valueOf(en.getValue().getGunData().getAmmoId());
                 String feed = en.getValue().getGunData().getReloadData().getType() == FeedType.MAGAZINE ? "magazine" : "internal";
+                if (!Config.ENABLE_MAGAZINES.get()) feed = "internal";
                 Profile prof = Profile.resolve(en.getKey().toString(), en.getKey().getPath(), caliber, feed);
                 sb.append("# ").append(describeGun(en.getKey(), en.getValue())).append('\n');
                 sb.append(en.getKey()).append(";family=").append(prof.family).append(";feed=").append(prof.feed).append('\n');
@@ -722,8 +897,9 @@ public final class Events {
 
     @SubscribeEvent
     public static void onPickup(EntityItemPickupEvent e) {
-        if (!(e.getEntity() instanceof ServerPlayer player) || !Config.STARTER_MAGAZINE.get()
-            || !Config.ENABLE_MAGAZINES.get()) return;
+        if (!(e.getEntity() instanceof ServerPlayer player)) return;
+        trimOverCapacity(player, e.getItem().getItem());
+        if (!Config.STARTER_MAGAZINE.get() || !Config.ENABLE_MAGAZINES.get()) return;
         ItemStack gun = e.getItem().getItem();
         if (IGun.getIGunOrNull(gun) == null) return;
         Profile prof = TarkovTacz.profileOf(gun);

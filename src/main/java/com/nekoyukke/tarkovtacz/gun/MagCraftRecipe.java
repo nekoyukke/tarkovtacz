@@ -67,6 +67,7 @@ public class MagCraftRecipe extends ShapelessRecipe {
         }
         @Nullable @Override public MagCraftRecipe fromNetwork(ResourceLocation id, FriendlyByteBuf buf) {
             ShapelessRecipe base = RecipeSerializer.SHAPELESS_RECIPE.fromNetwork(id, buf);
+            if (base == null) return null;
             return new MagCraftRecipe(id, base.getGroup(), base.category(), base.getResultItem(RegistryAccess.EMPTY), base.getIngredients());
         }
         @Override public void toNetwork(FriendlyByteBuf buf, MagCraftRecipe recipe) {

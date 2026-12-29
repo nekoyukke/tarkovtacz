@@ -41,11 +41,18 @@ public final class SimpleItems {
         @Override public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
             ItemStack kit = player.getItemInHand(hand);
             ItemStack other = player.getItemInHand(hand == InteractionHand.MAIN_HAND ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND);
+            if (!com.nekoyukke.tarkovtacz.Config.ENABLE_AMMO_TYPES.get())
+                return InteractionResultHolder.pass(kit);
             var iAmmo = com.tacz.guns.api.item.IAmmo.getIAmmoOrNull(other);
             if (iAmmo == null || GunState.isExplosiveCaliber(String.valueOf(iAmmo.getAmmoId(other))))
                 return InteractionResultHolder.pass(kit);
+            var v = AmmoVariants.representativeOrNull(String.valueOf(iAmmo.getAmmoId(other)), type);
+            if (v == null) { // this caliber has no such bullet type: do not consume, do not convert to another type
+                if (!level.isClientSide)
+                    player.displayClientMessage(Component.translatable("msg.tarkovtacz.no_such_type", type.id), true);
+                return InteractionResultHolder.fail(kit);
+            }
             if (!level.isClientSide) {
-                var v = AmmoVariants.representative(String.valueOf(iAmmo.getAmmoId(other)), type);
                 if (GunState.variantOf(other, String.valueOf(iAmmo.getAmmoId(other))).id().equals(v.id()))
                     return InteractionResultHolder.pass(kit); // already this type: do not consume
                 GunState.setVariant(other, v);

@@ -16,7 +16,7 @@ public final class GridMath {
     public static boolean canPlace(int cols, int rows, List<Rect> occupied, Rect candidate, int ignoreIndex) {
         if (candidate.x() < 0 || candidate.y() < 0 || candidate.x() + candidate.w() > cols || candidate.y() + candidate.h() > rows) return false;
         for (int i = 0; i < occupied.size(); i++) {
-            if (i == ignoreIndex) continue;
+            if (i == ignoreIndex || occupied.get(i) == null) continue;
             if (occupied.get(i).overlaps(candidate)) return false;
         }
         return true;
@@ -29,24 +29,43 @@ public final class GridMath {
      */
     public static List<Rect> repair(int cols, int rows, List<Rect> rects) {
         List<Rect> out = new ArrayList<>();
-        List<Rect> placed = new ArrayList<>();
+        boolean[][] occ = new boolean[Math.max(0, rows)][Math.max(0, cols)];
         for (Rect r : rects) {
-            if (canPlace(cols, rows, placed, r, -1)) { out.add(r); placed.add(r); continue; }
-            int[] spot = findSpot(cols, rows, placed, r.w(), r.h());
+            if (fits(occ, cols, rows, r)) { out.add(r); mark(occ, r); continue; }
+            int[] spot = findSpotOcc(occ, cols, rows, r.w(), r.h());
             if (spot == null) { out.add(null); continue; }
             Rect moved = rect(spot[0], spot[1], r.w(), r.h(), spot[2] == 1);
-            out.add(moved); placed.add(moved);
+            out.add(moved); mark(occ, moved);
         }
         return out;
     }
-    /** @return {x,y,rotated?1:0} or null */
-    public static int[] findSpot(int cols, int rows, List<Rect> occupied, int w, int h) {
+    private static boolean fits(boolean[][] occ, int cols, int rows, Rect r) {
+        if (r.x() < 0 || r.y() < 0 || r.x() + r.w() > cols || r.y() + r.h() > rows) return false;
+        for (int y = r.y(); y < r.y() + r.h(); y++)
+            for (int x = r.x(); x < r.x() + r.w(); x++) if (occ[y][x]) return false;
+        return true;
+    }
+    private static void mark(boolean[][] occ, Rect r) {
+        for (int y = r.y(); y < r.y() + r.h(); y++)
+            for (int x = r.x(); x < r.x() + r.w(); x++) occ[y][x] = true;
+    }
+    private static int[] findSpotOcc(boolean[][] occ, int cols, int rows, int w, int h) {
         for (int rot = 0; rot <= 1; rot++) {
             if (rot == 1 && w == h) break;
             for (int y = 0; y < rows; y++) for (int x = 0; x < cols; x++) {
-                if (canPlace(cols, rows, occupied, rect(x, y, w, h, rot == 1), -1)) return new int[]{x, y, rot};
+                if (fits(occ, cols, rows, rect(x, y, w, h, rot == 1))) return new int[]{x, y, rot};
             }
         }
         return null;
+    }
+    /** @return {x,y,rotated?1:0} or null */
+    public static int[] findSpot(int cols, int rows, List<Rect> occupied, int w, int h) {
+        boolean[][] occ = new boolean[Math.max(0, rows)][Math.max(0, cols)];
+        for (Rect r : occupied) {
+            int x0 = Math.max(0, r.x()), y0 = Math.max(0, r.y());
+            int x1 = Math.min(cols, r.x() + r.w()), y1 = Math.min(rows, r.y() + r.h());
+            for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) occ[y][x] = true;
+        }
+        return findSpotOcc(occ, cols, rows, w, h);
     }
 }

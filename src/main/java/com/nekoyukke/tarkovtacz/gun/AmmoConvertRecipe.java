@@ -23,10 +23,12 @@ public class AmmoConvertRecipe extends ShapelessRecipe {
     @Override public boolean matches(CraftingContainer inv, Level level) {
         if (!com.nekoyukke.tarkovtacz.Config.LEGACY_CRAFTING_RECIPES.get()) return false;
         if (!super.matches(inv, level)) return false;
+        if (!com.nekoyukke.tarkovtacz.Config.ENABLE_AMMO_TYPES.get()) return false;
         for (int i = 0; i < inv.getContainerSize(); i++) {
             ItemStack s = inv.getItem(i);
             IAmmo a = IAmmo.getIAmmoOrNull(s);
-            if (a != null && !GunState.isExplosiveCaliber(String.valueOf(a.getAmmoId(s)))) return true;
+            if (a != null && !GunState.isExplosiveCaliber(String.valueOf(a.getAmmoId(s)))
+                    && AmmoVariants.representativeOrNull(String.valueOf(a.getAmmoId(s)), type) != null) return true;
         }
         return false;
     }
@@ -34,9 +36,11 @@ public class AmmoConvertRecipe extends ShapelessRecipe {
         for (int i = 0; i < inv.getContainerSize(); i++) {
             ItemStack s = inv.getItem(i);
             if (IAmmo.getIAmmoOrNull(s) != null) {
-                ItemStack out = s.copy(); out.setCount(1);
                 String caliber = String.valueOf(IAmmo.getIAmmoOrNull(s).getAmmoId(s));
-                GunState.setVariant(out, AmmoVariants.representative(caliber, type));
+                var v = AmmoVariants.representativeOrNull(caliber, type);
+                if (v == null) return ItemStack.EMPTY;
+                ItemStack out = s.copy(); out.setCount(1);
+                GunState.setVariant(out, v);
                 return out;
             }
         }
@@ -52,6 +56,7 @@ public class AmmoConvertRecipe extends ShapelessRecipe {
         }
         @Nullable @Override public AmmoConvertRecipe fromNetwork(ResourceLocation id, FriendlyByteBuf buf) {
             ShapelessRecipe base = RecipeSerializer.SHAPELESS_RECIPE.fromNetwork(id, buf);
+            if (base == null) return null;
             AmmoType type = AmmoType.byId(buf.readUtf());
             return new AmmoConvertRecipe(id, base.getGroup(), base.category(), base.getResultItem(RegistryAccess.EMPTY), base.getIngredients(), type);
         }

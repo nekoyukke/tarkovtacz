@@ -237,4 +237,85 @@ class LogicTest {
         assertFalse(Double.isNaN(v.penetration()));
         loadDefaults();
     }
+
+    // ---------- v1.1.1 regressions ----------
+    @Test void mergeAmountNeverNegative() {
+        assertEquals(0, GunState.mergeAmount(10, 70, 64)); // over-max target: no merge, no duplication
+        assertEquals(0, GunState.mergeAmount(10, 64, 64));
+        assertEquals(4, GunState.mergeAmount(10, 60, 64));
+        assertEquals(10, GunState.mergeAmount(10, 0, 64));
+    }
+    @Test void queueAndTotalClamped() {
+        assertEquals(GunState.MAX_QUEUE, GunState.clampTotal(Integer.MAX_VALUE));
+        assertEquals(0, GunState.clampTotal(-5));
+        var padded = GunState.resync(List.of(), Integer.MAX_VALUE, "tacz:556x45");
+        assertEquals(GunState.MAX_QUEUE, padded.size());
+    }
+    @Test void missingGenericTypeIsNullNotAnotherType() {
+        loadDefaults();
+        // 5.56 has no subsonic, 9x19 has no tracer: conversion must fail, not become HP/RIP
+        assertNull(AmmoVariants.representativeOrNull("tacz:556x45", AmmoType.SUBSONIC));
+        assertNull(AmmoVariants.representativeOrNull("tacz:9mm", AmmoType.TRACER));
+        assertEquals("m855a1", AmmoVariants.representativeOrNull("tacz:556x45", AmmoType.AP).id());
+        // safe fallback for display/migration is FMJ representative, never list head (Warmageddon)
+        assertEquals("m855", AmmoVariants.representative("tacz:556x45", AmmoType.SUBSONIC).id());
+        assertEquals("pst", AmmoVariants.representative("tacz:9mm", AmmoType.TRACER).id());
+    }
+    @Test void variantDefinitionLimits() {
+        loadDefaults();
+        int before = AmmoVariants.all().size();
+        StringBuilder big = new StringBuilder("{\"variants\":[");
+        for (int i = 0; i < AmmoVariants.MAX_VARIANTS + 1; i++) {
+            if (i > 0) big.append(',');
+            big.append("{\"caliber\":\"556x45\",\"id\":\"v").append(i).append("\"}");
+        }
+        big.append("]}");
+        assertNotNull(AmmoVariants.replaceFromJson(big.toString()));
+        assertEquals(before, AmmoVariants.all().size());
+        String huge = "{\"variants\":[{\"caliber\":\"556x45\",\"id\":\"x\",\"name\":\""
+            + "a".repeat(AmmoVariants.MAX_JSON_BYTES) + "\"}]}";
+        assertNotNull(AmmoVariants.replaceFromJson(huge));
+        assertEquals(before, AmmoVariants.all().size());
+        loadDefaults();
+    }
+    @Test void serverVariantsRestoreLocal() {
+        loadDefaults();
+        int local = AmmoVariants.all().size();
+        String custom = "{\"variants\":[{\"caliber\":\"556x45\",\"id\":\"srv\",\"name\":\"Srv\"}]}";
+        assertNull(AmmoVariants.applyServerJson(custom));
+        assertEquals(1, AmmoVariants.all().size());
+        AmmoVariants.restoreLocal();
+        assertEquals(local, AmmoVariants.all().size());
+    }
+    @Test void familyCaliberNeedle762() {
+        // 7.62x51 AK-pattern guns must not be ak762; bare 762 still counts as x39
+        assertNotEquals("ak762", FamilyTable.estimate("akm", "tacz:762x51").family());
+        assertNotEquals("ak762", FamilyTable.estimate("rpk", "tacz:762x51").family());
+        assertEquals("ak762", FamilyTable.estimate("akm", "tacz:762x39").family());
+        assertEquals("ak762", FamilyTable.estimate("akm", "pack:762").family());
+        assertEquals("sr25", FamilyTable.estimate("mdr", "tacz:762x51").family());
+        // custom/unknown families do not get drum capacity
+        assertEquals(30, FamilyTable.defaultCap("my_custom_family"));
+        assertEquals(100, FamilyTable.defaultCap("stanag"));
+        assertEquals(50, FamilyTable.defaultCap("p90"));
+        assertEquals(33, FamilyTable.defaultCap("glock"));
+    }
+    @Test void jamMathNaNSafe() {
+        double c = JamMath.chance(0.0002, 0.02, 0.01, Double.NaN, Double.NaN, Double.NaN, Double.NaN, 30, Double.NaN);
+        assertFalse(Double.isNaN(c));
+        assertTrue(c >= 0 && c <= 0.5);
+        assertNotNull(JamMath.pickType(new Random(1), Double.NaN, Double.NaN));
+        assertNotNull(JamMath.pickType(new Random(1), 1e9, -1e9));
+    }
+    @Test void gridRepairManyPlacements() {
+        List<GridMath.Rect> rects = new ArrayList<>();
+        for (int i = 0; i < 200; i++) rects.add(new GridMath.Rect(0, 0, 1, 1));
+        var fixed = GridMath.repair(10, 7, rects);
+        long placed = fixed.stream().filter(Objects::nonNull).count();
+        assertEquals(70, placed); // exactly the cells, rest null (ejected by caller)
+        for (int i = 0; i < fixed.size(); i++) {
+            var r = fixed.get(i);
+            if (r != null) assertTrue(GridMath.canPlace(10, 7, fixed, r, i));
+        }
+    }
 }

@@ -56,6 +56,7 @@ public class MagUpgradeRecipe extends ShapelessRecipe {
         }
         @Nullable @Override public MagUpgradeRecipe fromNetwork(ResourceLocation id, FriendlyByteBuf buf) {
             ShapelessRecipe base = RecipeSerializer.SHAPELESS_RECIPE.fromNetwork(id, buf);
+            if (base == null) return null;
             return new MagUpgradeRecipe(id, base.getGroup(), base.category(), base.getResultItem(RegistryAccess.EMPTY), base.getIngredients(), buf.readVarInt());
         }
         @Override public void toNetwork(FriendlyByteBuf buf, MagUpgradeRecipe recipe) {

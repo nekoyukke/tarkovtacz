@@ -12,6 +12,16 @@ import java.util.*;
  */
 public final class GunState {
     public static final String ROOT = "tarkovtacz";
+    /** Hard cap on loaded-round queue length: corrupt/huge NBT must not hang or OOM. */
+    public static final int MAX_QUEUE = 1000;
+    public static int clampTotal(int total) { return Math.max(0, Math.min(MAX_QUEUE, total)); }
+    /** Merge amount that can never go negative (over-max target stack = no merge, no duplication). */
+    public static int mergeAmount(int carried, int target, int maxStack) {
+        return Math.max(0, Math.min(carried, maxStack - target));
+    }
+    static double sanitize(double v, double lo, double hi, double fallback) {
+        return Double.isNaN(v) || Double.isInfinite(v) ? fallback : Math.max(lo, Math.min(hi, v));
+    }
     private GunState() {}
     public static CompoundTag tag(ItemStack s) { return s.getOrCreateTagElement(ROOT); }
     public static CompoundTag peek(ItemStack s) {
@@ -48,34 +58,40 @@ public final class GunState {
     public static List<Round> queue(ItemStack gun) {
         List<Round> out = new ArrayList<>();
         ListTag list = peek(gun).getList("queue", Tag.TAG_STRING);
-        for (int i = 0; i < list.size(); i++) out.add(Round.decode(list.getString(i)));
+        for (int i = 0; i < Math.min(list.size(), MAX_QUEUE); i++) out.add(Round.decode(list.getString(i)));
         return out;
+    }
+    /** Decode only the head round (HUD path: no full queue decode per frame). */
+    public static Round headRound(ItemStack gun) {
+        ListTag list = peek(gun).getList("queue", Tag.TAG_STRING);
+        return list.isEmpty() ? null : Round.decode(list.getString(0));
     }
     public static void setQueue(ItemStack gun, List<Round> q) {
         ListTag list = new ListTag();
-        for (Round r : q) list.add(StringTag.valueOf(r.encode()));
+        for (int i = 0; i < Math.min(q.size(), MAX_QUEUE); i++) list.add(StringTag.valueOf(q.get(i).encode()));
         tag(gun).put("queue", list);
     }
     /** Pad with FMJ / trim tail so queue length == total loaded rounds. Head is next to fire. */
     public static List<Round> resync(List<Round> q, int total, String ammoId) {
-        List<Round> out = new ArrayList<>(q);
+        total = clampTotal(total);
+        List<Round> out = new ArrayList<>(q.subList(0, Math.min(q.size(), MAX_QUEUE)));
         while (out.size() > total) out.remove(out.size() - 1);
         while (out.size() < total) out.add(new Round(ammoId, AmmoType.FMJ, AmmoVariants.representative(ammoId, AmmoType.FMJ).id()));
         return out;
     }
     // --- condition / heat / jam ---
-    public static double condition(ItemStack gun) { CompoundTag c = peek(gun); return c.contains("condition") ? c.getDouble("condition") : 100.0; }
-    public static void setCondition(ItemStack gun, double v) { tag(gun).putDouble("condition", Math.max(0, Math.min(100, v))); }
-    public static double heat(ItemStack gun) { return peek(gun).getDouble("heat"); }
-    public static void setHeat(ItemStack gun, double v) { tag(gun).putDouble("heat", Math.max(0, Math.min(100, v))); }
+    public static double condition(ItemStack gun) { CompoundTag c = peek(gun); return c.contains("condition") ? sanitize(c.getDouble("condition"), 0, 100, 100.0) : 100.0; }
+    public static void setCondition(ItemStack gun, double v) { tag(gun).putDouble("condition", sanitize(v, 0, 100, 100.0)); }
+    public static double heat(ItemStack gun) { return sanitize(peek(gun).getDouble("heat"), 0, 100, 0); }
+    public static void setHeat(ItemStack gun, double v) { tag(gun).putDouble("heat", sanitize(v, 0, 100, 0)); }
     public static String jam(ItemStack gun) { String j = peek(gun).getString("jam"); return j.isEmpty() ? null : j; }
     public static void setJam(ItemStack gun, String j) { if (j == null) tag(gun).remove("jam"); else tag(gun).putString("jam", j); }
     public static String magFamilyInGun(ItemStack gun) { return peek(gun).getString("magFamily"); }
-    public static double magConditionInGun(ItemStack gun) { CompoundTag c = peek(gun); return c.contains("magCondition") ? c.getDouble("magCondition") : 100; }
-    public static int magCapacityInGun(ItemStack gun) { return peek(gun).getInt("magCapacity"); }
+    public static double magConditionInGun(ItemStack gun) { CompoundTag c = peek(gun); return c.contains("magCondition") ? sanitize(c.getDouble("magCondition"), 0, 100, 100) : 100; }
+    public static int magCapacityInGun(ItemStack gun) { return Math.max(0, Math.min(MAX_QUEUE, peek(gun).getInt("magCapacity"))); }
     // --- magazine item state ---
     public static String magFamily(ItemStack mag) { return peek(mag).getString("family"); }
-    public static int magCapacity(ItemStack mag) { int c = peek(mag).getInt("capacity"); return c > 0 ? c : 30; }
+    public static int magCapacity(ItemStack mag) { int c = peek(mag).getInt("capacity"); return c > 0 ? Math.min(c, MAX_QUEUE) : 30; }
     public static String magAmmoId(ItemStack mag) {
         String a = peek(mag).getString("ammoId");
         if (!a.isEmpty()) return a;
@@ -89,7 +105,7 @@ public final class GunState {
         return cal.contains("40mm") || cal.contains("grenade") || cal.contains("rocket");
     }
     public static void initMagazine(ItemStack mag, String family, int capacity) {
-        CompoundTag c = tag(mag); c.putString("family", family); c.putInt("capacity", capacity);
+        CompoundTag c = tag(mag); c.putString("family", family); c.putInt("capacity", Math.max(1, Math.min(MAX_QUEUE, capacity)));
         if (!c.contains("condition")) c.putDouble("condition", 100);
     }
 }

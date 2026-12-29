@@ -34,14 +34,25 @@ public class MagazineItem extends Item {
         player.startUsingItem(hand);
         return InteractionResultHolder.consume(mag);
     }
-    @Override public int getUseDuration(ItemStack stack) { return Config.PACK_TICKS_PER_ROUND.get(); }
+    // Long use duration + onUseTick: holding right-click packs one round every
+    // packTicksPerRound ticks until full / out of ammo / released.
+    @Override public int getUseDuration(ItemStack stack) { return 72000; }
     @Override public UseAnim getUseAnimation(ItemStack stack) { return UseAnim.BOW; }
-    @Override public ItemStack finishUsingItem(ItemStack mag, Level level, LivingEntity entity) {
-        if (!level.isClientSide && entity instanceof Player player) {
-            if (TarkovTacz.packOneRound(player, mag)) {
-                level.playSound(null, player.blockPosition(), SoundEvents.CROSSBOW_LOADING_END, SoundSource.PLAYERS, 0.5f, 1.4f);
-            }
+    @Override public void onUseTick(Level level, LivingEntity entity, ItemStack mag, int remainingTicks) {
+        if (level.isClientSide || !(entity instanceof Player player)) return;
+        int elapsed = getUseDuration(mag) - remainingTicks;
+        int per = Math.max(1, Config.PACK_TICKS_PER_ROUND.get());
+        if (elapsed <= 0 || elapsed % per != 0) return;
+        if (TarkovTacz.packOneRound(player, mag)) {
+            level.playSound(null, player.blockPosition(), SoundEvents.CROSSBOW_LOADING_END, SoundSource.PLAYERS, 0.5f, 1.4f);
+            if (GunState.queue(mag).size() >= GunState.magCapacity(mag)
+                    || TarkovTacz.findLooseAmmo(player, GunState.magAmmoId(mag)) == null)
+                player.stopUsingItem();
+        } else {
+            player.stopUsingItem();
         }
+    }
+    @Override public ItemStack finishUsingItem(ItemStack mag, Level level, LivingEntity entity) {
         return mag;
     }
     @Override public void appendHoverText(ItemStack stack, Level level, List<Component> tip, TooltipFlag flag) {
@@ -53,7 +64,8 @@ public class MagazineItem extends Item {
         boolean checked = GunState.peek(stack).getBoolean("checked");
         if (checked || q.isEmpty()) tip.add(Component.translatable("tooltip.tarkovtacz.mag_count", q.size(), GunState.magCapacity(stack)));
         else tip.add(Component.translatable("tooltip.tarkovtacz.mag_count_approx", approx(q.size(), GunState.magCapacity(stack))));
-        if (!q.isEmpty()) tip.add(Component.translatable("tooltip.tarkovtacz.next_round", q.get(0).variant().displayName()));
+        if (!q.isEmpty() && com.nekoyukke.tarkovtacz.Config.ENABLE_AMMO_TYPES.get())
+            tip.add(Component.translatable("tooltip.tarkovtacz.next_round", q.get(0).variant().displayName()));
         tip.add(Component.translatable("tooltip.tarkovtacz.condition", String.format("%.0f", GunState.condition(stack))));
         tip.add(Component.translatable("tooltip.tarkovtacz.mag_use"));
     }

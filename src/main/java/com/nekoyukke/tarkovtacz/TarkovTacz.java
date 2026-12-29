@@ -58,11 +58,22 @@ public class TarkovTacz {
             out.accept(CHEST_RIG.get()); out.accept(BACKPACK.get()); out.accept(SECURE_POUCH.get());
             out.accept(CLEANING_KIT.get()); out.accept(BLANK_MAGAZINE.get());
             out.accept(KIT_AP.get()); out.accept(KIT_HP.get()); out.accept(KIT_TRACER.get()); out.accept(KIT_SUBSONIC.get());
-            for (String fam : List.of("stanag", "ak762", "ak545", "sr25", "scarh", "fal", "g3", "mp5", "glock", "m1911", "usp", "svd", "vss", "p90", "g36", "aug")) {
-                for (int cap : new int[]{30, 40, 60, 100}) {
+            for (String fam : List.of("stanag", "ak762", "ak545", "ak556", "sr25", "scarh", "fal", "g3",
+                    "mp5", "ump", "vector", "mp7", "mp9", "pp2000", "glock", "m1911", "usp", "deagle",
+                    "svd", "vss", "p90", "g36", "aug", "famas", "tavor")) {
+                for (int cap : new int[]{7, 10, 12, 17, 20, 30, 33, 40, 50, 60, 75, 100}) {
                     if (cap > FamilyTable.defaultCap(fam)) continue;
-                    if (cap == 100 && !(fam.equals("stanag") || fam.startsWith("ak"))) continue;
-                    out.accept(makeMagazine(fam, cap));
+                    // standard capacities per family, plus extended/drum where allowed
+                    boolean standard = switch (fam) {
+                        case "m1911" -> cap == 7;
+                        case "svd" -> cap == 10;
+                        case "usp" -> cap == 12 || cap == 20;
+                        case "glock", "deagle" -> cap == 17 || cap == 33;
+                        case "sr25", "scarh", "fal", "g3", "vss" -> cap == 20 || cap == 30;
+                        case "p90", "mp5", "ump", "vector", "mp7", "mp9", "pp2000" -> cap == 30 || cap == 40 || cap == 50;
+                        default -> cap == 30 || cap == 40 || cap == 60 || cap == 75 || cap == 100;
+                    };
+                    if (standard) out.accept(makeMagazine(fam, cap));
                 }
             }
         }).build());
@@ -109,9 +120,11 @@ public class TarkovTacz {
         if (gun == null) return 0;
         boolean barrel = gun.hasBulletInBarrel(gunStack)
             && indexOf(gunStack).map(i -> i.getGunData().getBolt() != Bolt.OPEN_BOLT).orElse(true);
-        return gun.getCurrentAmmoCount(gunStack) + (barrel ? 1 : 0);
+        // Clamp: corrupt/huge ammo-count NBT must not drive queue generation.
+        return GunState.clampTotal(Math.max(0, gun.getCurrentAmmoCount(gunStack)) + (barrel ? 1 : 0));
     }
     public static void syncCounts(ItemStack gunStack, int total) {
+        total = GunState.clampTotal(total);
         IGun gun = IGun.getIGunOrNull(gunStack);
         if (gun == null) return;
         Bolt bolt = indexOf(gunStack).map(i -> i.getGunData().getBolt()).orElse(Bolt.CLOSED_BOLT);
@@ -179,26 +192,9 @@ public class TarkovTacz {
         giveOrDrop(player, makeAmmoVariant(r.ammoId(), r.variant(), 1));
     }
     public static void magCheck(Player player) {
-        // Checking takes time (Tarkov-style): schedule completion, do not reveal instantly.
-        if (player instanceof net.minecraft.server.level.ServerPlayer sp) {
-            Events.startMagCheck(sp);
-            return;
-        }
-        ItemStack gun = player.getMainHandItem();
-        if (IGun.getIGunOrNull(gun) != null) {
-            GunState.tag(gun).putBoolean("checked", true);
-            List<GunState.Round> q = GunState.queue(gun);
-            player.displayClientMessage(Component.translatable("msg.tarkovtacz.mag_check_gun",
-                totalRounds(gun), q.isEmpty() ? "-" : q.get(0).variant().displayName(),
-                String.format("%.0f", GunState.condition(gun))), true);
-            return;
-        }
-        ItemStack hand = player.getMainHandItem();
-        if (hand.getItem() instanceof MagazineItem) {
-            GunState.tag(hand).putBoolean("checked", true);
-            player.displayClientMessage(Component.translatable("msg.tarkovtacz.mag_count",
-                GunState.queue(hand).size(), GunState.magCapacity(hand)), true);
-        }
+        // Checking takes time (Tarkov-style) and is server-authoritative:
+        // schedule completion, never reveal instantly on the client.
+        if (player instanceof net.minecraft.server.level.ServerPlayer sp) Events.startMagCheck(sp);
     }
     public static void startClearJam(Player player) { if (player instanceof net.minecraft.server.level.ServerPlayer sp) Events.startClearJam(sp); }
 }

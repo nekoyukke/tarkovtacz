@@ -23,8 +23,8 @@ public class GridMenu extends AbstractContainerMenu {
         this.cols = cols; this.rows = rows; this.containerUuid = uuid; this.player = inv.player;
         int invY = GRID_Y + rows * CELL + 14;
         for (int r = 0; r < 3; r++) for (int c = 0; c < 9; c++)
-            addSlot(new Slot(inv, c + r * 9 + 9, GRID_X + c * CELL, invY + r * CELL));
-        for (int c = 0; c < 9; c++) addSlot(new Slot(inv, c, GRID_X + c * CELL, invY + 58));
+            addSlot(new GridSlot(inv, c + r * 9 + 9, GRID_X + c * CELL, invY + r * CELL));
+        for (int c = 0; c < 9; c++) addSlot(new GridSlot(inv, c, GRID_X + c * CELL, invY + 58));
     }
     public int imageWidth() { return Math.max(cols * CELL, 9 * CELL) + 16; }
     public int imageHeight() { return GRID_Y + rows * CELL + 14 + 76; }
@@ -38,7 +38,13 @@ public class GridMenu extends AbstractContainerMenu {
         return s.getItem() instanceof ContainerItem && s.hasTag() && s.getTag().hasUUID("tarkovtacz_uuid")
             && containerUuid.equals(s.getTag().getUUID("tarkovtacz_uuid"));
     }
-    @Override public boolean stillValid(Player p) { return !containerStack().isEmpty(); }
+    @Override public boolean stillValid(Player p) { return p.isAlive() && !containerStack().isEmpty(); }
+    /** The open container itself must not be picked up from its own menu
+     *  (stillValid would drop the menu and the container with it). */
+    private class GridSlot extends Slot {
+        GridSlot(Inventory inv, int idx, int x, int y) { super(inv, idx, x, y); }
+        @Override public boolean mayPickup(Player p) { return !matches(getItem()) && super.mayPickup(p); }
+    }
 
     @Override public ItemStack quickMoveStack(Player p, int index) {
         if (p.level().isClientSide) return ItemStack.EMPTY; // server moves, client syncs
@@ -64,6 +70,17 @@ public class GridMenu extends AbstractContainerMenu {
      */
     private void sanitize(ItemStack container) {
         List<GridStore.Placement> placements = GridStore.load(container);
+        // Corrupt NBT can hold far more placements than cells; eject the excess
+        // instead of running repair over an unbounded list.
+        int maxPlacements = Math.max(1, cols * rows);
+        if (placements.size() > maxPlacements) {
+            List<GridStore.Placement> excess = placements.subList(maxPlacements, placements.size());
+            for (GridStore.Placement p : excess)
+                if (!player.getInventory().add(p.stack) && !p.stack.isEmpty()) player.drop(p.stack, false);
+            placements = new ArrayList<>(placements.subList(0, maxPlacements));
+            GridStore.save(container, placements);
+            player.getInventory().setChanged();
+        }
         List<GridMath.Rect> fixed = GridMath.repair(cols, rows, GridStore.rects(placements));
         boolean changed = false;
         List<GridStore.Placement> out = new ArrayList<>();
@@ -87,6 +104,7 @@ public class GridMenu extends AbstractContainerMenu {
     }
 
     public void handleGridClick(ServerPlayerAccessor sp, int cellX, int cellY, boolean rotated, boolean shift) {
+        if (!player.isAlive() || player.isSpectator()) return;
         ItemStack container = containerStack();
         if (container.isEmpty() || cellX < 0 || cellY < 0 || cellX >= cols || cellY >= rows) return;
         if (!stillValid(player)) return;
@@ -115,7 +133,8 @@ public class GridMenu extends AbstractContainerMenu {
         }
         if (hit >= 0 && !carried.isEmpty() && ItemStack.isSameItemSameTags(placements.get(hit).stack, carried)) {
             ItemStack target = placements.get(hit).stack;
-            int add = Math.min(carried.getCount(), target.getMaxStackSize() - target.getCount());
+            int add = com.nekoyukke.tarkovtacz.gun.GunState.mergeAmount(
+                carried.getCount(), target.getCount(), target.getMaxStackSize());
             if (add > 0) { target.grow(add); carried.shrink(add); if (carried.isEmpty()) setCarried(ItemStack.EMPTY); }
             GridStore.save(container, placements);
             return;

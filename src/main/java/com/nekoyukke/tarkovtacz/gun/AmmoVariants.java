@@ -29,6 +29,14 @@ public final class AmmoVariants {
     private static volatile List<Variant> variants = List.of();
     private static volatile String sourceJson = null;
     private static volatile Path configFile = null;
+    // Local (own config) definitions, kept so a server-synced table does not
+    // leak into singleplayer after disconnecting from a multiplayer server.
+    private static volatile List<Variant> localVariants = null;
+    private static volatile String localJson = null;
+    private static volatile boolean serverApplied = false;
+    /** Sync payload cap: writeUtf limit is 262144 bytes; keep margin. */
+    public static final int MAX_JSON_BYTES = 240_000;
+    public static final int MAX_VARIANTS = 512;
 
     // ---------- caliber canonicalization ----------
     /** Normalize a gunpack AmmoId ("tacz:556x45", "pack:5_56x45", "x:9mm") to a table key. */
@@ -81,11 +89,20 @@ public final class AmmoVariants {
             for (Variant v : list) if (v.id().equalsIgnoreCase(variantId)) return v;
         return representative(ammoId, type);
     }
-    public static Variant representative(String ammoId, AmmoType type) {
+    /** Representative of a generic type, or null when this caliber has no such type
+     *  (conversion must fail then, not silently become another type). */
+    public static Variant representativeOrNull(String ammoId, AmmoType type) {
         List<Variant> list = variantsFor(ammoId);
         for (Variant v : list) if (v.type() == type && v.representative()) return v;
         for (Variant v : list) if (v.type() == type) return v;
-        return list.get(0);
+        return null;
+    }
+    public static Variant representative(String ammoId, AmmoType type) {
+        Variant v = representativeOrNull(ammoId, type);
+        if (v != null) return v;
+        // Safe fallback for display/resync/legacy migration: FMJ, never an HP/AP head entry.
+        v = representativeOrNull(ammoId, AmmoType.FMJ);
+        return v != null ? v : variantsFor(ammoId).get(0);
     }
     /** Unknown calibers keep the legacy generic five. */
     public static List<Variant> genericVariants(String caliberKey) {
@@ -135,6 +152,8 @@ public final class AmmoVariants {
         if (!root.isJsonObject() || !root.getAsJsonObject().has("variants")
                 || !root.getAsJsonObject().get("variants").isJsonArray())
             throw new IllegalArgumentException("expected an object with a \"variants\" array");
+        if (root.getAsJsonObject().getAsJsonArray("variants").size() > MAX_VARIANTS)
+            throw new IllegalArgumentException("too many variants (max " + MAX_VARIANTS + ")");
         List<Variant> out = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         for (JsonElement el : root.getAsJsonObject().getAsJsonArray("variants")) {
@@ -144,6 +163,9 @@ public final class AmmoVariants {
             String id = str(o, "id", "").trim().toLowerCase(Locale.ROOT);
             if (caliber.isEmpty() || id.isEmpty())
                 throw new IllegalArgumentException("variant missing caliber/id: " + o);
+            if (id.length() > 64 || caliber.length() > 64
+                    || str(o, "name", "").length() > 128 || str(o, "caliberLabel", "").length() > 128)
+                throw new IllegalArgumentException("variant id/name too long: " + caliber + "/" + id);
             if (!seen.add(caliber + "/" + id))
                 throw new IllegalArgumentException("duplicate variant " + caliber + "/" + id);
             AmmoType type = AmmoType.byId(str(o, "type", "fmj"));
@@ -176,6 +198,8 @@ public final class AmmoVariants {
 
     /** Replace the registry from JSON text. On error the old registry is kept. Returns error or null. */
     public static synchronized String replaceFromJson(String json) {
+        if (json != null && json.getBytes(StandardCharsets.UTF_8).length > MAX_JSON_BYTES)
+            return "ammo_variants.json too large to sync (max " + MAX_JSON_BYTES + " bytes); old definitions kept";
         try {
             List<Variant> parsed = parse(json);
             variants = parsed;
@@ -193,9 +217,28 @@ public final class AmmoVariants {
                 Files.createDirectories(file.getParent());
                 Files.writeString(file, defaultJson());
             }
-            return replaceFromJson(Files.readString(file));
+            String err = replaceFromJson(Files.readString(file));
+            if (err == null) { localVariants = variants; localJson = sourceJson; serverApplied = false; }
+            return err;
         } catch (IOException e) {
             return "cannot read " + file + ": " + e.getMessage();
+        }
+    }
+    /** Apply a server-synced table on the client, remembering the local one. */
+    public static synchronized String applyServerJson(String json) {
+        if (!serverApplied) { localVariants = variants; localJson = sourceJson; }
+        String err = replaceFromJson(json);
+        if (err == null) serverApplied = true;
+        return err;
+    }
+    /** Restore local definitions after disconnecting from a server. */
+    public static synchronized void restoreLocal() {
+        if (!serverApplied) return;
+        serverApplied = false;
+        if (localVariants != null && !localVariants.isEmpty()) {
+            variants = localVariants; sourceJson = localJson;
+        } else if (configFile != null) {
+            loadFromFile(configFile);
         }
     }
     /** Ensure a registry exists even if the config file was broken at first load. */

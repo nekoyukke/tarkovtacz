@@ -20,8 +20,8 @@ public final class FamilyTable {
 
     private static final List<Rule> RULES = new ArrayList<>(List.of(
         // AK platform: caliber decides 7.62x39 vs 5.45 vs 5.56
-        r("ak762", "ak47", "762"), r("ak762", "akm", "762"), r("ak762", "ak103", "762"), r("ak762", "ak104", "762"),
-        r("ak762", "rpk", "762"), r("ak762", "type81", "762"), r("ak762", "galilace762", "762"),
+        r("ak762", "ak47", "762x39"), r("ak762", "akm", "762x39"), r("ak762", "ak103", "762x39"), r("ak762", "ak104", "762x39"),
+        r("ak762", "rpk", "762x39"), r("ak762", "type81", "762x39"), r("ak762", "galilace762", "762x39"),
         r("ak545", "ak74", "545"), r("ak545", "ak12", "545"), r("ak545", "ak105", "545"), r("ak545", "rpk16", "545"),
         r("ak545", "rpk74", "545"), r("ak545", "rpk", "545"),
         r("ak556", "ak101", "556"), r("ak556", "ak102", "556"), r("ak556", "ak108", "556"), r("ak556", "ak109", "556"),
@@ -46,7 +46,7 @@ public final class FamilyTable {
         r("stanag", "l85"), r("stanag", "sa80"), r("stanag", "f2000"), r("stanag", "type89"), r("stanag", "howa"),
         r("stanag", "galilace556"), r("stanag", "ace556"), r("stanag", "rdb"), r("stanag", "k2", "556"),
         // multi-caliber platforms: caliber decides the magwell
-        r("stanag", "mdr", "556"), r("stanag", "mdr", "300"), r("sr25", "mdr", "762"), r("sr25", "mdr", "308"),
+        r("stanag", "mdr", "556"), r("stanag", "mdr", "300"), r("sr25", "mdr", "762x51"), r("sr25", "mdr", "308"),
         r("stanag", "mcx", "556"), r("stanag", "mcx", "300"), r("ak762", "mcx", "762x39"),
         r("stanag", "acr", "556"), r("stanag", "acr", "300"), r("ak762", "acr", "762x39")
     ));
@@ -82,13 +82,20 @@ public final class FamilyTable {
 
     public static Result estimate(String gunIdPath, String ammoId) {
         Set<String> tok = tokens(gunIdPath);
-        String cal = ammoId == null ? "" : ammoId.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
+        String calPath = ammoId == null ? "" : ammoId.substring(ammoId.lastIndexOf(':') + 1);
+        String cal = calPath.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
         for (Rule rule : RULES) {
             if (!tok.contains(rule.pattern())) continue;
-            if (rule.caliberNeedle() != null && !cal.contains(rule.caliberNeedle())) continue;
+            if (rule.caliberNeedle() != null && !caliberMatches(cal, rule.caliberNeedle())) continue;
             return new Result(rule.family(), "builtin:" + rule.pattern() + (rule.caliberNeedle() != null ? "+caliber~" + rule.caliberNeedle() : ""));
         }
         return new Result(genericFamily(ammoId), "fallback:caliber");
+    }
+    /** Caliber needle match; a bare "762" caliber id still counts as 7.62x39,
+     *  but "762x51" must never satisfy the 7.62x39 needle. */
+    static boolean caliberMatches(String cal, String needle) {
+        if (cal.contains(needle)) return true;
+        return needle.equals("762x39") && cal.equals("762");
     }
     public static String genericFamily(String ammoId) {
         if (ammoId == null || ammoId.isBlank()) return "generic_unknown";
@@ -108,7 +115,8 @@ public final class FamilyTable {
             case "p90" -> 50;
             case "mp5", "ump", "vector", "mp7", "mp9", "pp2000" -> 50;
             case "svd", "sr25", "scarh", "fal", "g3" -> 30;
-            default -> 100; // rifle families: drum allowed
+            case "stanag", "ak762", "ak545", "ak556", "g36", "aug", "famas", "tavor" -> 100; // rifle families: drum allowed
+            default -> 30; // unknown/custom family: no 100rd drums by accident
         };
     }
 }

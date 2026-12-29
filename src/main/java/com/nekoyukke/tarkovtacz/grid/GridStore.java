@@ -47,9 +47,9 @@ public final class GridStore {
         int remaining = stack.getCount();
         for (Placement p : placements) {
             if (remaining <= 0) break;
-            if (ItemStack.isSameItemSameTags(p.stack, stack) && p.stack.getCount() < p.stack.getMaxStackSize()) {
-                int add = Math.min(remaining, p.stack.getMaxStackSize() - p.stack.getCount());
-                p.stack.grow(add); remaining -= add;
+            if (ItemStack.isSameItemSameTags(p.stack, stack)) {
+                int add = com.nekoyukke.tarkovtacz.gun.GunState.mergeAmount(remaining, p.stack.getCount(), p.stack.getMaxStackSize());
+                if (add > 0) { p.stack.grow(add); remaining -= add; }
             }
         }
         if (remaining > 0) {

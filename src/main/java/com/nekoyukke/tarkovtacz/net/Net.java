@@ -22,10 +22,19 @@ public final class Net {
         CHANNEL.registerMessage(id++, AmmoVariantsSync.class, AmmoVariantsSync::encode, AmmoVariantsSync::decode, AmmoVariantsSync::handle);
     }
     public static void sendVariants(ServerPlayer p, String json) {
+        if (json == null || json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+                > com.nekoyukke.tarkovtacz.gun.AmmoVariants.MAX_JSON_BYTES) return;
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> p), new AmmoVariantsSync(json));
     }
     public static void broadcastVariants(String json) {
+        if (json == null || json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+                > com.nekoyukke.tarkovtacz.gun.AmmoVariants.MAX_JSON_BYTES) return;
         CHANNEL.send(PacketDistributor.ALL.noArg(), new AmmoVariantsSync(json));
+    }
+    /** Common packet gate: alive, not spectating, and (for hand actions) no screen open. */
+    static boolean validSender(ServerPlayer p, boolean requireNoScreen) {
+        if (p == null || !p.isAlive() || p.isSpectator()) return false;
+        return !requireNoScreen || p.containerMenu == p.inventoryMenu;
     }
     public record GridClick(int x, int y, boolean rotated, boolean shift) {
         void encode(FriendlyByteBuf b) { b.writeVarInt(x); b.writeVarInt(y); b.writeBoolean(rotated); b.writeBoolean(shift); }
@@ -33,7 +42,7 @@ public final class Net {
         static void handle(GridClick m, java.util.function.Supplier<NetworkEvent.Context> ctx) {
             ctx.get().enqueueWork(() -> {
                 ServerPlayer p = ctx.get().getSender();
-                if (p != null && p.containerMenu instanceof GridMenu menu)
+                if (validSender(p, false) && p.containerMenu instanceof GridMenu menu)
                     menu.handleGridClick(null, m.x(), m.y(), m.rotated(), m.shift());
             });
             ctx.get().setPacketHandled(true);
@@ -41,7 +50,7 @@ public final class Net {
     }
     public record ClearJam() {
         static void handle(ClearJam m, java.util.function.Supplier<NetworkEvent.Context> ctx) {
-            ctx.get().enqueueWork(() -> { ServerPlayer p = ctx.get().getSender(); if (p != null) TarkovTacz.startClearJam(p); });
+            ctx.get().enqueueWork(() -> { ServerPlayer p = ctx.get().getSender(); if (validSender(p, true)) TarkovTacz.startClearJam(p); });
             ctx.get().setPacketHandled(true);
         }
     }
@@ -50,7 +59,7 @@ public final class Net {
         static void handle(MagReload m, java.util.function.Supplier<NetworkEvent.Context> ctx) {
             ctx.get().enqueueWork(() -> {
                 ServerPlayer p = ctx.get().getSender();
-                if (p != null) com.nekoyukke.tarkovtacz.Events.requestMagReload(p);
+                if (validSender(p, true)) com.nekoyukke.tarkovtacz.Events.requestMagReload(p);
             });
             ctx.get().setPacketHandled(true);
         }
@@ -61,14 +70,14 @@ public final class Net {
         static void handle(AmmoVariantsSync m, java.util.function.Supplier<NetworkEvent.Context> ctx) {
             ctx.get().enqueueWork(() -> {
                 if (ctx.get().getDirection() == NetworkDirection.PLAY_TO_CLIENT)
-                    com.nekoyukke.tarkovtacz.gun.AmmoVariants.replaceFromJson(m.json());
+                    com.nekoyukke.tarkovtacz.gun.AmmoVariants.applyServerJson(m.json());
             });
             ctx.get().setPacketHandled(true);
         }
     }
     public record MagCheck() {
         static void handle(MagCheck m, java.util.function.Supplier<NetworkEvent.Context> ctx) {
-            ctx.get().enqueueWork(() -> { ServerPlayer p = ctx.get().getSender(); if (p != null) TarkovTacz.magCheck(p); });
+            ctx.get().enqueueWork(() -> { ServerPlayer p = ctx.get().getSender(); if (validSender(p, true)) TarkovTacz.magCheck(p); });
             ctx.get().setPacketHandled(true);
         }
     }

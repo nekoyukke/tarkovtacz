@@ -16,16 +16,22 @@ public final class JamMath {
     public static double chance(double base, double condFactor, double heatFactor,
                                 double condition, double heat, double magCondition,
                                 double ammoJamMul, int magCapacity, double profileMul) {
-        double cond = Math.max(0, Math.min(100, condition));
+        double cond = sanitize(condition, 100);
         double worn = (100 - cond) / 100.0;
-        double p = base + condFactor * worn * worn + heatFactor * (Math.max(0, Math.min(100, heat)) / 100.0);
-        double magWorn = (100 - Math.max(0, Math.min(100, magCondition))) / 100.0;
+        double p = base + condFactor * worn * worn + heatFactor * (sanitize(heat, 0) / 100.0);
+        double magWorn = (100 - sanitize(magCondition, 100)) / 100.0;
         p += 0.01 * magWorn * magWorn;
-        p *= Math.max(0, ammoJamMul);
+        p *= Double.isNaN(ammoJamMul) ? 1.0 : Math.max(0, ammoJamMul);
         if (magCapacity >= 60) p *= 1.5; else if (magCapacity >= 40) p *= 1.2;
-        return Math.max(0, Math.min(0.5, p * profileMul));
+        double mul = Double.isNaN(profileMul) ? 1.0 : profileMul;
+        double out = p * mul;
+        return Double.isNaN(out) ? 0 : Math.max(0, Math.min(0.5, out));
+    }
+    static double sanitize(double v, double fallback) {
+        return Double.isNaN(v) || Double.isInfinite(v) ? fallback : Math.max(0, Math.min(100, v));
     }
     public static JamType pickType(Random rnd, double heat, double magCondition) {
+        heat = sanitize(heat, 0); magCondition = sanitize(magCondition, 100);
         double feedW = 1 + (100 - magCondition) / 25.0;
         double ejectW = 1 + heat / 40.0;
         double stuckW = heat > 70 ? 1.5 : 0.3;

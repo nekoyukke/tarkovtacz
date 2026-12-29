@@ -49,5 +49,8 @@
  "tooltip.tarkovtacz.ammo_variant": "Ammo: %s",
  "tooltip.tarkovtacz.ammo_stats": "Penetration %s / Damage x%s%s%s",
  "msg.tarkovtacz.no_better_magazine": "No fuller magazine",
- "msg.tarkovtacz.mag_checking": "Checking magazine..."
+ "msg.tarkovtacz.mag_checking": "Checking magazine...",
+ "msg.tarkovtacz.no_such_type": "No %s round for this caliber",
+ "msg.tarkovtacz.mag_over_capacity": "Magazine capacity exceeds cap %s",
+ "msg.tarkovtacz.no_space_old_mag": "No room to return old magazine (swap aborted)"
 }
