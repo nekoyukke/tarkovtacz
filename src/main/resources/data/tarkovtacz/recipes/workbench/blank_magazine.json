@@ -1,0 +1,20 @@
+{
+ "materials": [
+  {
+   "item": {
+    "tag": "forge:ingots/iron"
+   },
+   "count": 7
+  }
+ ],
+ "result": {
+  "type": "custom",
+  "group": "ifp_rifle_cartridges",
+  "item": {
+   "item": "tarkovtacz:blank_magazine",
+   "count": 2,
+   "nbt": "{}"
+  }
+ },
+ "type": "tacz:gun_smith_table_crafting"
+}

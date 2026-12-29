@@ -1,0 +1,41 @@
+{
+ "materials": [
+  {
+   "item": {
+    "tag": "forge:ingots/copper"
+   },
+   "count": 15
+  },
+  {
+   "item": {
+    "tag": "forge:gems/lapis"
+   },
+   "count": 5
+  },
+  {
+   "item": {
+    "tag": "forge:gunpowder"
+   },
+   "count": 2
+  },
+  {
+   "item": {
+    "tag": "forge:nuggets/iron"
+   },
+   "count": 6
+  }
+ ],
+ "result": {
+  "type": "ammo",
+  "group": "pd_cartridges",
+  "id": "tacz:57x28",
+  "count": 29,
+  "nbt": {
+   "tarkovtacz": {
+    "ammoType": "subsonic",
+    "variant": "sb193"
+   }
+  }
+ },
+ "type": "tacz:gun_smith_table_crafting"
+}

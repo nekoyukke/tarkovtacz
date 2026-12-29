@@ -1,0 +1,39 @@
+buildscript {
+    repositories { maven { url = 'https://maven.minecraftforge.net' }; mavenCentral(); gradlePluginPortal() }
+    dependencies { classpath group: 'net.minecraftforge.gradle', name: 'ForgeGradle', version: '6.0.24', changing: true }
+}
+apply plugin: 'net.minecraftforge.gradle'
+apply plugin: 'java'
+
+version = '1.1.0'
+group = 'com.nekoyukke.tarkovtacz'
+archivesBaseName = 'tarkovtacz-forge-1.20.1'
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+
+minecraft {
+    mappings channel: 'official', version: '1.20.1'
+    runs {
+        client { workingDirectory project.file('run'); property 'forge.logging.console.level', 'info'; mods { tarkovtacz { source sourceSets.main } } }
+        server { workingDirectory project.file('run'); property 'forge.logging.console.level', 'info'; args '--nogui'; mods { tarkovtacz { source sourceSets.main } } }
+    }
+}
+
+repositories {
+    maven { url = 'https://api.modrinth.com/maven' }
+    mavenCentral()
+}
+
+dependencies {
+    minecraft 'net.minecraftforge:forge:1.20.1-47.2.0'
+    // TaCZ 1.2.0-hotfix2 (Forge 1.20.1) - compile/runtime for dev only, not bundled
+    implementation fg.deobf('maven.modrinth:timeless-and-classics-zero:AZ6eoM0j')
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
+}
+
+test { useJUnitPlatform() }
+
+jar {
+    manifest { attributes(['Specification-Title': 'tarkovtacz', 'Specification-Vendor': 'nekoyukke', 'Specification-Version': '1', 'Implementation-Title': project.name, 'Implementation-Version': project.version, 'Implementation-Vendor': 'nekoyukke']) }
+}
+jar.finalizedBy('reobfJar')

@@ -1,0 +1,12 @@
+.gradle/
+build/
+run/
+*.jar
+!gradle/wrapper/gradle-wrapper.jar
+.classpath
+.project
+.settings/
+bin/
+.idea/
+*.iml
+.vscode/

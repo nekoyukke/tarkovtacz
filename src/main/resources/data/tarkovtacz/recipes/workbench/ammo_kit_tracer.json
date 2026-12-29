@@ -1,0 +1,26 @@
+{
+ "materials": [
+  {
+   "item": {
+    "item": "minecraft:paper"
+   },
+   "count": 1
+  },
+  {
+   "item": {
+    "item": "minecraft:glowstone_dust"
+   },
+   "count": 1
+  }
+ ],
+ "result": {
+  "type": "custom",
+  "group": "ifp_rifle_cartridges",
+  "item": {
+   "item": "tarkovtacz:ammo_kit_tracer",
+   "count": 2,
+   "nbt": "{}"
+  }
+ },
+ "type": "tacz:gun_smith_table_crafting"
+}

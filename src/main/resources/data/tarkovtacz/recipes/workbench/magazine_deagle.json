@@ -1,0 +1,32 @@
+{
+ "materials": [
+  {
+   "item": {
+    "tag": "forge:ingots/iron"
+   },
+   "count": 2
+  },
+  {
+   "item": {
+    "tag": "forge:ingots/copper"
+   },
+   "count": 1
+  },
+  {
+   "item": {
+    "item": "minecraft:netherite_scrap"
+   },
+   "count": 1
+  }
+ ],
+ "result": {
+  "type": "custom",
+  "group": "ifp_rifle_cartridges",
+  "item": {
+   "item": "tarkovtacz:magazine",
+   "count": 1,
+   "nbt": "{tarkovtacz:{family:\"deagle\",capacity:7,condition:100.0,checked:1b}}"
+  }
+ },
+ "type": "tacz:gun_smith_table_crafting"
+}

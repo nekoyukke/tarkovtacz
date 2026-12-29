@@ -1,0 +1,35 @@
+{
+ "materials": [
+  {
+   "item": {
+    "tag": "forge:ingots/copper"
+   },
+   "count": 30
+  },
+  {
+   "item": {
+    "tag": "forge:gunpowder"
+   },
+   "count": 10
+  },
+  {
+   "item": {
+    "tag": "forge:gems/lapis"
+   },
+   "count": 1
+  }
+ ],
+ "result": {
+  "type": "ammo",
+  "group": "ifp_rifle_cartridges",
+  "id": "tacz:308",
+  "count": 60,
+  "nbt": {
+   "tarkovtacz": {
+    "ammoType": "hp",
+    "variant": "ultra_nosler"
+   }
+  }
+ },
+ "type": "tacz:gun_smith_table_crafting"
+}

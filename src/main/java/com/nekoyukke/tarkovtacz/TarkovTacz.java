@@ -1,0 +1,204 @@
+package com.nekoyukke.tarkovtacz;
+
+import com.nekoyukke.tarkovtacz.grid.GridMenu;
+import com.nekoyukke.tarkovtacz.gun.*;
+import com.nekoyukke.tarkovtacz.item.*;
+import com.nekoyukke.tarkovtacz.net.Net;
+import com.tacz.guns.api.TimelessAPI;
+import com.tacz.guns.api.item.*;
+import com.tacz.guns.resource.index.CommonGunIndex;
+import com.tacz.guns.resource.pojo.data.gun.*;
+import net.minecraft.core.registries.*;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.inventory.MenuType;
+import net.minecraft.world.item.*;
+import net.minecraft.world.item.crafting.RecipeSerializer;
+import net.minecraftforge.common.extensions.IForgeMenuType;
+import net.minecraftforge.eventbus.api.IEventBus;
+import net.minecraftforge.fml.ModLoadingContext;
+import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.fml.config.ModConfig;
+import net.minecraftforge.fml.event.lifecycle.FMLCommonSetupEvent;
+import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
+import net.minecraftforge.registries.*;
+import java.util.*;
+
+@Mod(TarkovTacz.MODID)
+public class TarkovTacz {
+    public static final String MODID = "tarkovtacz";
+
+    public static final DeferredRegister<Item> ITEMS = DeferredRegister.create(ForgeRegistries.ITEMS, MODID);
+    public static final DeferredRegister<MenuType<?>> MENUS = DeferredRegister.create(ForgeRegistries.MENU_TYPES, MODID);
+    public static final DeferredRegister<RecipeSerializer<?>> SERIALIZERS = DeferredRegister.create(ForgeRegistries.RECIPE_SERIALIZERS, MODID);
+    public static final DeferredRegister<CreativeModeTab> TABS = DeferredRegister.create(Registries.CREATIVE_MODE_TAB, MODID);
+
+    public static final RegistryObject<Item> CHEST_RIG = ITEMS.register("chest_rig", () -> new ContainerItem(8, 4, false));
+    public static final RegistryObject<Item> BACKPACK = ITEMS.register("backpack", () -> new ContainerItem(10, 7, false));
+    public static final RegistryObject<Item> SECURE_POUCH = ITEMS.register("secure_pouch", () -> new ContainerItem(4, 3, true));
+    public static final RegistryObject<Item> MAGAZINE = ITEMS.register("magazine", MagazineItem::new);
+    public static final RegistryObject<Item> BLANK_MAGAZINE = ITEMS.register("blank_magazine", BlankMagazineItem::new);
+    public static final RegistryObject<Item> CLEANING_KIT = ITEMS.register("cleaning_kit", SimpleItems.CleaningKit::new);
+    public static final RegistryObject<Item> KIT_AP = ITEMS.register("ammo_kit_ap", () -> new SimpleItems.AmmoTypeKit(AmmoType.AP));
+    public static final RegistryObject<Item> KIT_HP = ITEMS.register("ammo_kit_hp", () -> new SimpleItems.AmmoTypeKit(AmmoType.HP));
+    public static final RegistryObject<Item> KIT_TRACER = ITEMS.register("ammo_kit_tracer", () -> new SimpleItems.AmmoTypeKit(AmmoType.TRACER));
+    public static final RegistryObject<Item> KIT_SUBSONIC = ITEMS.register("ammo_kit_subsonic", () -> new SimpleItems.AmmoTypeKit(AmmoType.SUBSONIC));
+    public static final RegistryObject<MenuType<GridMenu>> GRID_MENU = MENUS.register("grid", () -> IForgeMenuType.create(GridMenu::new));
+    public static final RegistryObject<RecipeSerializer<AmmoConvertRecipe>> AMMO_CONVERT_SERIALIZER =
+        SERIALIZERS.register("ammo_convert", AmmoConvertRecipe.Serializer::new);
+    public static final RegistryObject<RecipeSerializer<MagUpgradeRecipe>> MAG_UPGRADE_SERIALIZER =
+        SERIALIZERS.register("mag_upgrade", MagUpgradeRecipe.Serializer::new);
+    public static final RegistryObject<RecipeSerializer<MagCraftRecipe>> MAG_CRAFT_SERIALIZER =
+        SERIALIZERS.register("mag_craft", MagCraftRecipe.Serializer::new);
+    public static final RegistryObject<CreativeModeTab> TAB = TABS.register("main", () -> CreativeModeTab.builder(CreativeModeTab.Row.TOP, 0)
+        .title(Component.translatable("itemGroup.tarkovtacz"))
+        .icon(() -> new ItemStack(BACKPACK.get()))
+        .displayItems((params, out) -> {
+            out.accept(CHEST_RIG.get()); out.accept(BACKPACK.get()); out.accept(SECURE_POUCH.get());
+            out.accept(CLEANING_KIT.get()); out.accept(BLANK_MAGAZINE.get());
+            out.accept(KIT_AP.get()); out.accept(KIT_HP.get()); out.accept(KIT_TRACER.get()); out.accept(KIT_SUBSONIC.get());
+            for (String fam : List.of("stanag", "ak762", "ak545", "sr25", "scarh", "fal", "g3", "mp5", "glock", "m1911", "usp", "svd", "vss", "p90", "g36", "aug")) {
+                for (int cap : new int[]{30, 40, 60, 100}) {
+                    if (cap > FamilyTable.defaultCap(fam)) continue;
+                    if (cap == 100 && !(fam.equals("stanag") || fam.startsWith("ak"))) continue;
+                    out.accept(makeMagazine(fam, cap));
+                }
+            }
+        }).build());
+
+    public TarkovTacz() {
+        IEventBus bus = FMLJavaModLoadingContext.get().getModEventBus();
+        ITEMS.register(bus); MENUS.register(bus); SERIALIZERS.register(bus); TABS.register(bus);
+        ModLoadingContext.get().registerConfig(ModConfig.Type.SERVER, Config.SPEC);
+        AmmoVariants.ensureLoaded(net.minecraftforge.fml.loading.FMLPaths.CONFIGDIR.get()
+            .resolve("tarkovtacz").resolve("ammo_variants.json"));
+        bus.addListener(this::commonSetup);
+        net.minecraftforge.common.MinecraftForge.EVENT_BUS.register(Events.class);
+        if (net.minecraftforge.fml.loading.FMLEnvironment.dist.isClient()) {
+            bus.register(com.nekoyukke.tarkovtacz.client.Client.class);
+            net.minecraftforge.common.MinecraftForge.EVENT_BUS.register(com.nekoyukke.tarkovtacz.client.Client.class);
+        }
+    }
+    private void commonSetup(FMLCommonSetupEvent e) { e.enqueueWork(Net::register); }
+
+    // ---------- shared helpers ----------
+    public static ItemStack makeMagazine(String family, int capacity) {
+        ItemStack mag = new ItemStack(MAGAZINE.get());
+        GunState.initMagazine(mag, family, capacity);
+        GunState.tag(mag).putBoolean("checked", true);
+        return mag;
+    }
+    public static Optional<CommonGunIndex> indexOf(ItemStack gunStack) {
+        IGun gun = IGun.getIGunOrNull(gunStack);
+        return gun == null ? Optional.empty() : TimelessAPI.getCommonGunIndex(gun.getGunId(gunStack));
+    }
+    public static Profile profileOf(ItemStack gunStack) {
+        IGun gun = IGun.getIGunOrNull(gunStack);
+        if (gun == null) return null;
+        ResourceLocation gunId = gun.getGunId(gunStack);
+        return indexOf(gunStack).map(idx -> {
+            String autoFeed = idx.getGunData().getReloadData().getType() == FeedType.MAGAZINE ? "magazine" : "internal";
+            if (!Config.ENABLE_MAGAZINES.get()) autoFeed = "internal";
+            return Profile.resolve(gunId.toString(), gunId.getPath(),
+                idx.getGunData().getAmmoId() == null ? null : idx.getGunData().getAmmoId().toString(), autoFeed);
+        }).orElseGet(() -> Profile.resolve(gunId.toString(), gunId.getPath(), null, "internal"));
+    }
+    public static int totalRounds(ItemStack gunStack) {
+        IGun gun = IGun.getIGunOrNull(gunStack);
+        if (gun == null) return 0;
+        boolean barrel = gun.hasBulletInBarrel(gunStack)
+            && indexOf(gunStack).map(i -> i.getGunData().getBolt() != Bolt.OPEN_BOLT).orElse(true);
+        return gun.getCurrentAmmoCount(gunStack) + (barrel ? 1 : 0);
+    }
+    public static void syncCounts(ItemStack gunStack, int total) {
+        IGun gun = IGun.getIGunOrNull(gunStack);
+        if (gun == null) return;
+        Bolt bolt = indexOf(gunStack).map(i -> i.getGunData().getBolt()).orElse(Bolt.CLOSED_BOLT);
+        if (bolt == Bolt.OPEN_BOLT) {
+            gun.setBulletInBarrel(gunStack, false);
+            gun.setCurrentAmmoCount(gunStack, Math.max(0, total));
+        } else {
+            gun.setBulletInBarrel(gunStack, total > 0);
+            gun.setCurrentAmmoCount(gunStack, Math.max(0, total - 1));
+        }
+    }
+    public static ItemStack makeAmmo(String ammoId, AmmoType type, int count) {
+        return makeAmmoVariant(ammoId, AmmoVariants.representative(ammoId, type), count);
+    }
+    public static ItemStack makeAmmoVariant(String ammoId, AmmoVariants.Variant variant, int count) {
+        Item item = BuiltInRegistries.ITEM.get(new ResourceLocation("tacz", "ammo"));
+        ItemStack stack = new ItemStack(item, count);
+        IAmmo iAmmo = IAmmo.getIAmmoOrNull(stack);
+        if (iAmmo != null && ammoId != null) iAmmo.setAmmoId(stack, new ResourceLocation(ammoId));
+        if (variant != null) GunState.setVariant(stack, variant);
+        return stack;
+    }
+    public static void giveOrDrop(Player player, ItemStack stack) {
+        if (stack.isEmpty()) return;
+        if (!player.getInventory().add(stack) && !stack.isEmpty()) player.drop(stack, false);
+    }
+    /** First loose-ammo stack in player inventory matching ammoId (any caliber if null). */
+    public static ItemStack findLooseAmmo(Player player, String ammoId) {
+        for (ItemStack s : player.getInventory().items) {
+            IAmmo a = IAmmo.getIAmmoOrNull(s);
+            if (a != null && (ammoId == null ? !GunState.isExplosiveCaliber(String.valueOf(a.getAmmoId(s)))
+                                             : ammoId.equals(String.valueOf(a.getAmmoId(s))))) return s;
+        }
+        ItemStack off = player.getOffhandItem();
+        IAmmo a = IAmmo.getIAmmoOrNull(off);
+        if (a != null && (ammoId == null ? !GunState.isExplosiveCaliber(String.valueOf(a.getAmmoId(off)))
+                                         : ammoId.equals(String.valueOf(a.getAmmoId(off))))) return off;
+        return null;
+    }
+    public static boolean packOneRound(Player player, ItemStack mag) {
+        List<GunState.Round> q = GunState.queue(mag);
+        if (q.size() >= GunState.magCapacity(mag)) return false;
+        String ammoId = GunState.magAmmoId(mag);
+        ItemStack loose = findLooseAmmo(player, ammoId);
+        if (loose == null) return false;
+        IAmmo la = IAmmo.getIAmmoOrNull(loose);
+        if (la != null && GunState.isExplosiveCaliber(String.valueOf(la.getAmmoId(loose)))) return false;
+        IAmmo a = IAmmo.getIAmmoOrNull(loose);
+        String caliber = String.valueOf(a.getAmmoId(loose));
+        AmmoVariants.Variant variant = GunState.variantOf(loose, caliber);
+        if (!player.getAbilities().instabuild) loose.shrink(1);
+        q.add(new GunState.Round(caliber, variant.type(), variant.id())); // packed last = fires last
+        GunState.setQueue(mag, q);
+        GunState.tag(mag).putString("ammoId", caliber);
+        GunState.tag(mag).putBoolean("checked", true);
+        return true;
+    }
+    public static void unloadOneRound(Player player, ItemStack mag) {
+        List<GunState.Round> q = GunState.queue(mag);
+        if (q.isEmpty()) return;
+        GunState.Round r = q.remove(0); // top round = next to fire (Tarkov unload order)
+        GunState.setQueue(mag, q);
+        if (q.isEmpty()) GunState.tag(mag).remove("ammoId");
+        GunState.tag(mag).putBoolean("checked", true);
+        giveOrDrop(player, makeAmmoVariant(r.ammoId(), r.variant(), 1));
+    }
+    public static void magCheck(Player player) {
+        // Checking takes time (Tarkov-style): schedule completion, do not reveal instantly.
+        if (player instanceof net.minecraft.server.level.ServerPlayer sp) {
+            Events.startMagCheck(sp);
+            return;
+        }
+        ItemStack gun = player.getMainHandItem();
+        if (IGun.getIGunOrNull(gun) != null) {
+            GunState.tag(gun).putBoolean("checked", true);
+            List<GunState.Round> q = GunState.queue(gun);
+            player.displayClientMessage(Component.translatable("msg.tarkovtacz.mag_check_gun",
+                totalRounds(gun), q.isEmpty() ? "-" : q.get(0).variant().displayName(),
+                String.format("%.0f", GunState.condition(gun))), true);
+            return;
+        }
+        ItemStack hand = player.getMainHandItem();
+        if (hand.getItem() instanceof MagazineItem) {
+            GunState.tag(hand).putBoolean("checked", true);
+            player.displayClientMessage(Component.translatable("msg.tarkovtacz.mag_count",
+                GunState.queue(hand).size(), GunState.magCapacity(hand)), true);
+        }
+    }
+    public static void startClearJam(Player player) { if (player instanceof net.minecraft.server.level.ServerPlayer sp) Events.startClearJam(sp); }
+}

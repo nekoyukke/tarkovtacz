@@ -1,0 +1,204 @@
+package com.nekoyukke.tarkovtacz.client;
+
+import com.mojang.blaze3d.platform.InputConstants;
+import com.nekoyukke.tarkovtacz.TarkovTacz;
+import com.nekoyukke.tarkovtacz.grid.*;
+import com.nekoyukke.tarkovtacz.gun.*;
+import com.nekoyukke.tarkovtacz.net.Net;
+import com.tacz.guns.api.item.IGun;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.screens.MenuScreens;
+import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraftforge.fml.event.lifecycle.FMLClientSetupEvent;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.ItemStack;
+import net.minecraftforge.api.distmarker.*;
+import net.minecraftforge.client.event.*;
+import net.minecraftforge.client.gui.overlay.VanillaGuiOverlay;
+import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import org.lwjgl.glfw.GLFW;
+import java.util.List;
+
+@OnlyIn(Dist.CLIENT)
+public final class Client {
+    public static final KeyMapping CLEAR_JAM = new KeyMapping("key.tarkovtacz.clear_jam", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_U, "key.categories.tarkovtacz");
+    public static final KeyMapping MAG_CHECK = new KeyMapping("key.tarkovtacz.mag_check", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_Y, "key.categories.tarkovtacz");
+    private Client() {}
+    @SubscribeEvent public static void keys(RegisterKeyMappingsEvent e) { e.register(CLEAR_JAM); e.register(MAG_CHECK); }
+    @SubscribeEvent public static void screens(FMLClientSetupEvent e) { e.enqueueWork(() -> {
+        // MenuScreens.register is private in Mojang mappings (widened by Forge AT in dev);
+        // reflection keeps this compiling against plain official mappings too.
+        try {
+            java.lang.reflect.Method m = null;
+            for (java.lang.reflect.Method mm : MenuScreens.class.getDeclaredMethods())
+                // production name is SRG (m_96206_); match by signature, not name
+                if (mm.getParameterCount() == 2 && java.lang.reflect.Modifier.isStatic(mm.getModifiers())
+                    && mm.getParameterTypes()[0].getSimpleName().equals("MenuType")
+                    && mm.getParameterTypes()[1].isInterface()) m = mm;
+            if (m == null) throw new IllegalStateException("MenuScreens.register not found");
+            m.setAccessible(true);
+            Class<?> ctorType = m.getParameterTypes()[1];
+            Object proxy = java.lang.reflect.Proxy.newProxyInstance(Client.class.getClassLoader(),
+                new Class<?>[]{ctorType}, (pr, method, args) -> {
+                    if (method.getDeclaringClass() == Object.class) {
+                        return switch (method.getName()) {
+                            case "toString" -> "tarkovtacz GridScreen constructor";
+                            case "hashCode" -> System.identityHashCode(pr);
+                            case "equals" -> pr == args[0];
+                            default -> null;
+                        };
+                    }
+                    return new GridScreen((GridMenu) args[0], (Inventory) args[1], (Component) args[2]);
+                });
+            m.invoke(null, TarkovTacz.GRID_MENU.get(), proxy);
+        } catch (Exception ex) { throw new RuntimeException(ex); }
+    }); }
+    @SubscribeEvent public static void overlays(RegisterGuiOverlaysEvent e) {
+        e.registerAbove(VanillaGuiOverlay.HOTBAR.id(), "tarkovtacz_hud", (gui, g, partial, w, h) -> {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.player == null || mc.options.hideGui) return;
+            ItemStack gun = mc.player.getMainHandItem();
+            if (IGun.getIGunOrNull(gun) == null) return;
+            List<GunState.Round> q = GunState.queue(gun);
+            String jam = GunState.jam(gun);
+            boolean checked = GunState.peek(gun).getBoolean("checked");
+            int total = TarkovTacz.totalRounds(gun);
+            int cap = GunState.magCapacityInGun(gun);
+            if (cap <= 0) cap = TarkovTacz.indexOf(gun).map(i -> i.getGunData().getAmmoAmount()).orElse(Math.max(1, total));
+            String count = checked ? String.valueOf(total)
+                : "~" + com.nekoyukke.tarkovtacz.item.MagazineItem.approx(total, Math.max(1, cap));
+            String text = jam != null ? "JAM: " + jam + " [U]"
+                : count + "  " + (q.isEmpty() ? "-" : q.get(0).variant().shortName()) + "  cond " + String.format("%.0f", GunState.condition(gun));
+            int color = jam != null ? 0xFF5555 : 0xFFFFFF;
+            g.drawString(mc.font, text, w - mc.font.width(text) - 8, h - 28, color, true);
+        });
+    }
+    private static boolean reloadKeyWasDown = false;
+    private static long magReloadUntilTick = -1;
+    @SubscribeEvent public static void clientTick(TickEvent.ClientTickEvent e) {
+        if (e.phase != TickEvent.Phase.END) return;
+        while (CLEAR_JAM.consumeClick()) Net.CHANNEL.sendToServer(new Net.ClearJam());
+        while (MAG_CHECK.consumeClick()) Net.CHANNEL.sendToServer(new Net.MagCheck());
+        // Magazine-only reload: TaCZ refuses to start a reload (no animation, no
+        // packet) when the player carries no loose ammo, because canReload only
+        // looks for loose ammo / ammo boxes. Detect the reload key edge here,
+        // play TaCZ's own reload animation + sound, and let the server validate
+        // and perform the magazine swap. When loose ammo IS carried, TaCZ's
+        // normal path already animates and reaches the server, so do nothing.
+        Minecraft mc = Minecraft.getInstance();
+        boolean down = mc.screen == null && mc.player != null
+            && com.tacz.guns.client.input.ReloadKey.RELOAD_KEY.isDown();
+        boolean pressed = down && !reloadKeyWasDown;
+        reloadKeyWasDown = down;
+        if (!pressed || mc.player == null || mc.level == null) return;
+        var player = mc.player;
+        ItemStack gun = player.getMainHandItem();
+        if (IGun.getIGunOrNull(gun) == null || player.getAbilities().instabuild) return;
+        if (!com.nekoyukke.tarkovtacz.Config.ENABLE_MAGAZINES.get()) return;
+        Profile prof = TarkovTacz.profileOf(gun);
+        if (prof == null || !prof.enabled || !prof.magazine || !"magazine".equals(prof.feed)) return;
+        if (GunState.jam(gun) != null) return;
+        String caliber = TarkovTacz.indexOf(gun).map(i -> String.valueOf(i.getGunData().getAmmoId())).orElse(null);
+        boolean hasLoose = false, hasMag = false;
+        for (ItemStack s : player.getInventory().items) {
+            var a = com.tacz.guns.api.item.IAmmo.getIAmmoOrNull(s);
+            if (a != null && a.isAmmoOfGun(gun, s)) hasLoose = true;
+            if (s.getItem() instanceof com.tacz.guns.api.item.IAmmoBox box && box.isAmmoBoxOfGun(gun, s)) hasLoose = true;
+            if (s.getItem() instanceof com.nekoyukke.tarkovtacz.item.MagazineItem
+                    && !GunState.queue(s).isEmpty()
+                    && FamilyTable.fits(GunState.magFamily(s), GunState.magAmmoId(s), false, prof.family, caliber))
+                hasMag = true;
+        }
+        if (hasLoose || !hasMag) return;
+        long now = mc.level.getGameTime();
+        Net.CHANNEL.sendToServer(new Net.MagReload());
+        if (now < magReloadUntilTick) return; // double-tap: server fast-reloads, keep animation running
+        double seconds = TarkovTacz.indexOf(gun).map(i -> {
+            var feed = i.getGunData().getReloadData().getFeed();
+            return (double) (TarkovTacz.totalRounds(gun) == 0 ? feed.getEmptyTime() : feed.getTacticalTime());
+        }).orElse(2.0);
+        magReloadUntilTick = now + Math.max(10, Math.round(seconds * 20 * prof.reloadMul));
+        com.tacz.guns.api.TimelessAPI.getGunDisplay(gun).ifPresent(display -> {
+            display.getAnimationStateMachine().trigger("reload");
+            com.tacz.guns.client.sound.SoundPlayManager.playReloadSound(player, display, TarkovTacz.totalRounds(gun) > 0);
+        });
+    }
+
+    public static class GridScreen extends AbstractContainerScreen<GridMenu> {
+        private boolean rotated;
+        public GridScreen(GridMenu menu, Inventory inv, Component title) {
+            super(menu, inv, title);
+            imageWidth = menu.imageWidth(); imageHeight = menu.imageHeight();
+            inventoryLabelY = imageHeight - 94;
+        }
+        @Override protected void renderBg(GuiGraphics g, float partial, int mouseX, int mouseY) {
+            int x0 = leftPos, y0 = topPos;
+            g.fill(x0, y0, x0 + imageWidth, y0 + imageHeight, 0xE0101418);
+            g.drawString(font, title, x0 + 8, y0 + 5, 0xE8E8E8, false);
+            // grid cells
+            for (int y = 0; y < menu.rows; y++) for (int x = 0; x < menu.cols; x++) {
+                int cx = x0 + GridMenu.GRID_X + x * GridMenu.CELL, cy = y0 + GridMenu.GRID_Y + y * GridMenu.CELL;
+                g.fill(cx, cy, cx + 17, cy + 17, 0xFF1C242C);
+                g.renderOutline(cx, cy, 17, 17, 0xFF3A4652);
+            }
+            ItemStack container = menu.containerStack();
+            List<GridStore.Placement> placements = GridStore.load(container);
+            for (GridStore.Placement p : placements) {
+                int[] s = ItemSizes.sizeOf(p.stack);
+                GridMath.Rect r = GridMath.rect(p.x, p.y, s[0], s[1], p.rotated);
+                int cx = x0 + GridMenu.GRID_X + r.x() * GridMenu.CELL, cy = y0 + GridMenu.GRID_Y + r.y() * GridMenu.CELL;
+                g.fill(cx, cy, cx + r.w() * GridMenu.CELL - 1, cy + r.h() * GridMenu.CELL - 1, 0xFF2A3644);
+                g.renderOutline(cx, cy, r.w() * GridMenu.CELL - 1, r.h() * GridMenu.CELL - 1, 0xFF8AA0B4);
+                g.renderItem(p.stack, cx + (r.w() * GridMenu.CELL - 16) / 2, cy + (r.h() * GridMenu.CELL - 16) / 2);
+                g.renderItemDecorations(font, p.stack, cx + (r.w() * GridMenu.CELL - 16) / 2, cy + (r.h() * GridMenu.CELL - 16) / 2);
+            }
+            // carried footprint highlight
+            ItemStack carried = menu.getCarried();
+            int[] cell = cellAt(mouseX, mouseY);
+            if (!carried.isEmpty() && cell != null) {
+                int[] s = ItemSizes.sizeOf(carried);
+                GridMath.Rect cand = GridMath.rect(cell[0], cell[1], s[0], s[1], rotated);
+                boolean ok = GridMath.canPlace(menu.cols, menu.rows, GridStore.rects(placements), cand, -1);
+                int cx = x0 + GridMenu.GRID_X + cand.x() * GridMenu.CELL, cy = y0 + GridMenu.GRID_Y + cand.y() * GridMenu.CELL;
+                g.fill(cx, cy, cx + cand.w() * GridMenu.CELL - 1, cy + cand.h() * GridMenu.CELL - 1, ok ? 0x5533CC66 : 0x55CC3333);
+            }
+            // player slot backgrounds
+            for (var slot : menu.slots) g.fill(x0 + slot.x - 1, y0 + slot.y - 1, x0 + slot.x + 17, y0 + slot.y + 17, 0xFF1C242C);
+        }
+        private int[] cellAt(double mouseX, double mouseY) {
+            // floor, not truncation: clicks just left/above the grid must not map to cell 0
+            int gx = (int) Math.floor((mouseX - leftPos - GridMenu.GRID_X) / GridMenu.CELL);
+            int gy = (int) Math.floor((mouseY - topPos - GridMenu.GRID_Y) / GridMenu.CELL);
+            return gx >= 0 && gy >= 0 && gx < menu.cols && gy < menu.rows ? new int[]{gx, gy} : null;
+        }
+        @Override public boolean mouseClicked(double mouseX, double mouseY, int button) {
+            int[] cell = cellAt(mouseX, mouseY);
+            if (cell != null && button == 0) {
+                Net.CHANNEL.sendToServer(new Net.GridClick(cell[0], cell[1], rotated, hasShiftDown()));
+                return true;
+            }
+            return super.mouseClicked(mouseX, mouseY, button);
+        }
+        @Override public boolean keyPressed(int key, int scan, int mods) {
+            if (key == GLFW.GLFW_KEY_R) { rotated = !rotated; return true; }
+            return super.keyPressed(key, scan, mods);
+        }
+        @Override public void render(GuiGraphics g, int mouseX, int mouseY, float partial) {
+            renderBackground(g);
+            super.render(g, mouseX, mouseY, partial);
+            int[] cell = cellAt(mouseX, mouseY);
+            if (cell != null && menu.getCarried().isEmpty()) {
+                for (GridStore.Placement p : GridStore.load(menu.containerStack())) {
+                    int[] s = ItemSizes.sizeOf(p.stack);
+                    if (GridMath.rect(p.x, p.y, s[0], s[1], p.rotated).contains(cell[0], cell[1])) {
+                        g.renderTooltip(font, p.stack, mouseX, mouseY); break;
+                    }
+                }
+            } else renderTooltip(g, mouseX, mouseY);
+        }
+    }
+}

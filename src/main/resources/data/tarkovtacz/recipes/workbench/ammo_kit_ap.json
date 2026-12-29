@@ -1,0 +1,26 @@
+{
+ "materials": [
+  {
+   "item": {
+    "item": "minecraft:paper"
+   },
+   "count": 1
+  },
+  {
+   "item": {
+    "item": "minecraft:iron_nugget"
+   },
+   "count": 1
+  }
+ ],
+ "result": {
+  "type": "custom",
+  "group": "ifp_rifle_cartridges",
+  "item": {
+   "item": "tarkovtacz:ammo_kit_ap",
+   "count": 2,
+   "nbt": "{}"
+  }
+ },
+ "type": "tacz:gun_smith_table_crafting"
+}
