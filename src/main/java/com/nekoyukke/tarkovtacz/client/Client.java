@@ -68,16 +68,45 @@ public final class Client {
             boolean checked = GunState.peek(gun).getBoolean("checked");
             int total = TarkovTacz.totalRounds(gun);
             int cap = GunState.magCapacityInGun(gun);
-            if (cap <= 0) cap = TarkovTacz.indexOf(gun).map(i -> i.getGunData().getAmmoAmount()).orElse(Math.max(1, total));
+            // standardCapacity, not raw ammo_amount: gunpacks like Tacz from
+            // Tarkov put the real standard capacity in
+            // extended_mag_ammo_amount[0] (base is a short magazine, often 10)
+            if (cap <= 0) cap = TarkovTacz.standardCapacity(gun);
             String count = checked ? String.valueOf(total)
                 : "~" + com.nekoyukke.tarkovtacz.item.MagazineItem.approx(total, Math.max(1, cap));
             String next = head == null || !com.nekoyukke.tarkovtacz.Config.ENABLE_AMMO_TYPES.get()
                 ? "-" : head.def().shortName();
+            // Fire mode normally lives in TaCZ's gun HUD; when that overlay
+            // is hidden, show it here so the information is not lost.
+            String fireMode = "";
+            if (hideTaczGunHud()) {
+                var fm = IGun.getIGunOrNull(gun).getFireMode(gun);
+                if (fm != null) fireMode = fm.name() + "  ";
+            }
             String text = jam != null ? "JAM: " + jam + " [U]"
-                : count + "  " + next + "  cond " + String.format("%.0f", GunState.condition(gun));
+                : fireMode + count + "  " + next + "  cond " + String.format("%.0f", GunState.condition(gun));
             int color = jam != null ? 0xFF5555 : 0xFFFFFF;
             g.drawString(mc.font, text, w - mc.font.width(text) - 8, h - 28, color, true);
         });
+    }
+    // --- TaCZ gun HUD suppression (config: hideTaczGunHud) ---
+    // TaCZ's overlay shows the exact remaining count at all times, which
+    // defeats the magazine check. Cancel only that one overlay
+    // (tacz:tac_gun_hud_overlay) in RenderGuiOverlayEvent.Pre; crosshair,
+    // heat bar, kill amount and interact text are separate TaCZ overlays
+    // and stay. This mod's HUD above remains (approximate until checked,
+    // exact after, plus fire mode). No mixin; unknown/absent overlay ids
+    // simply never match. TaCZ's own render.GunHUDEnable option is left
+    // untouched so turning this config off restores TaCZ's HUD as-is.
+    private static boolean hideTaczGunHud() {
+        try { return com.nekoyukke.tarkovtacz.Config.HIDE_TACZ_GUN_HUD.get(); }
+        catch (Exception e) { return false; } // client config not loaded yet
+    }
+    @SubscribeEvent public static void onRenderGuiOverlayPre(RenderGuiOverlayEvent.Pre e) {
+        if (!hideTaczGunHud()) return;
+        var id = e.getOverlay().id();
+        if (ArcanaCompat.isTaczGunHudOverlay(id.getNamespace(), id.getPath()))
+            e.setCanceled(true);
     }
     // --- Arcana ammo-switch UI suppression (config: disableArcanaAmmoSwitchUi) ---
     // Arcana has no config toggle for its switch wheel and its skill system

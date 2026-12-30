@@ -17,6 +17,7 @@ public final class Config {
     /** Client-only spec (tarkovtacz-client.toml). */
     public static final ForgeConfigSpec CLIENT_SPEC;
     public static final ForgeConfigSpec.BooleanValue DISABLE_ARCANA_AMMO_SWITCH_UI;
+    public static final ForgeConfigSpec.BooleanValue HIDE_TACZ_GUN_HUD;
 
     static {
         ForgeConfigSpec.Builder cb = new ForgeConfigSpec.Builder();
@@ -27,6 +28,16 @@ public final class Config {
             "The original key is remembered and restored when this is set to false.",
             "Client-side only: it does not stop switches from scripts or other clients.")
             .define("disableArcanaAmmoSwitchUi", true);
+        cb.pop();
+        cb.push("hud");
+        HIDE_TACZ_GUN_HUD = cb.comment(
+            "Hide TaCZ's own gun HUD overlay (tacz:tac_gun_hud_overlay: exact current/inventory ammo count,",
+            "gun icon and fire-mode icon) on this client, so the remaining-ammo display is this mod's",
+            "magazine-check based one (approximate until checked, exact after). Fire mode is shown in",
+            "this mod's HUD instead. Crosshair, heat bar, kill amount and interact text are separate",
+            "TaCZ overlays and stay visible. Set to false to bring TaCZ's HUD back.",
+            "(TaCZ also has its own client option render.GunHUDEnable; this toggle does not modify it.)")
+            .define("hideTaczGunHud", true);
         cb.pop();
         CLIENT_SPEC = cb.build();
     }

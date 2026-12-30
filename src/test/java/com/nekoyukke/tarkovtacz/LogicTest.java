@@ -748,6 +748,20 @@ class LogicTest {
         assertFalse(ArcanaCompat.isSwitchAmmoKeyName("key.somemod.switch_ammo"));
         assertFalse(ArcanaCompat.isSwitchAmmoKeyName(null));
     }
+    @Test void taczGunHudOverlayMatching() {
+        // TaCZ 1.2.0 registers its gun HUD as tacz:tac_gun_hud_overlay
+        // (registerAboveAll in ClientSetupEvent); only that one is hidden.
+        assertTrue(ArcanaCompat.isTaczGunHudOverlay("tacz", "tac_gun_hud_overlay"));
+        // separate TaCZ overlays must stay visible
+        assertFalse(ArcanaCompat.isTaczGunHudOverlay("tacz", "tac_heat_bar"));
+        assertFalse(ArcanaCompat.isTaczGunHudOverlay("tacz", "tac_kill_amount_overlay"));
+        assertFalse(ArcanaCompat.isTaczGunHudOverlay("tacz", "tac_interact_key_overlay"));
+        assertFalse(ArcanaCompat.isTaczGunHudOverlay("minecraft", "crosshair"));
+        // other mods / own HUD must not match
+        assertFalse(ArcanaCompat.isTaczGunHudOverlay("tarkovtacz", "tarkovtacz_hud"));
+        assertFalse(ArcanaCompat.isTaczGunHudOverlay("somemod", "tac_gun_hud_overlay"));
+        assertFalse(ArcanaCompat.isTaczGunHudOverlay(null, null));
+    }
     @Test void arcanaModIdDetection() {
         // Real modid is taczexpands (contains("arcana") reported false on a
         // real server with Arcana loaded and native SUCCESS).

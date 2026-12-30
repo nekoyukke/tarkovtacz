@@ -98,6 +98,17 @@ public final class ArcanaCompat {
         return k.contains("switch_ammo")
             && (k.contains("taczexpands") || k.contains("arcana"));
     }
+    /** True for TaCZ's gun HUD overlay id. TaCZ registers it with
+     *  RegisterGuiOverlaysEvent.registerAboveAll("tac_gun_hud_overlay", ...)
+     *  under its own modid, so the NamedGuiOverlay id is
+     *  "tacz:tac_gun_hud_overlay" (verified statically in TaCZ 1.2.0
+     *  ClientSetupEvent). That overlay draws the exact current/inventory
+     *  ammo count, gun icon and fire-mode icon; crosshair, heat bar
+     *  (tac_heat_bar), kill amount (tac_kill_amount_overlay) and interact
+     *  text are separate overlays and must not match here. */
+    public static boolean isTaczGunHudOverlay(String namespace, String path) {
+        return "tacz".equals(namespace) && "tac_gun_hud_overlay".equals(path);
+    }
     /** Last Arcana selection we observed for this gun (switch detection). */
     public static String lastSeen(ItemStack gun) {
         String v = GunState.peek(gun).getString("arcanaAmmoId");

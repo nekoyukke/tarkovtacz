@@ -288,7 +288,12 @@ def main():
         with open(os.path.join(outdir,name+".json"),"w") as f: json.dump(r,f,indent=1); f.write("\n")
         eftdir = os.path.join(root,"src/main/resources/data/eft/recipes/tarkovtacz")
         os.makedirs(eftdir,exist_ok=True)
-        with open(os.path.join(eftdir,name+".json"),"w") as f: json.dump(r,f,indent=1); f.write("\n")
+        # eft-namespace copies only matter with the Tarkov gunpack, which
+        # requires Arcana (modid taczexpands): gate them on it so they do
+        # not clutter the workbench in gunpack-less environments. (A gunpack
+        # is not a mod, so forge:mod_loaded cannot test for it directly.)
+        eft_r = dict(r, conditions=[{"type":"forge:mod_loaded","modid":"taczexpands"}])
+        with open(os.path.join(eftdir,name+".json"),"w") as f: json.dump(eft_r,f,indent=1); f.write("\n")
     # family magazine materials must stay unique per family (same trick as old crafting recipes)
     fam_extra = {"stanag":"minecraft:iron_nugget","ak762":"minecraft:coal","ak545":"minecraft:redstone",
                  "sr25":"minecraft:ender_pearl","scarh":"minecraft:blaze_powder","fal":"minecraft:flint",
@@ -337,7 +342,8 @@ def main():
     m=0
     for ammo_id,rec in sorted(eft_recipes.items()):
         path = ammo_id.split(":",1)[1]
-        recipe = {"materials":rec["materials"],
+        recipe = {"conditions":[{"type":"forge:mod_loaded","modid":"taczexpands"}],
+                  "materials":rec["materials"],
                   "result":{"type":"ammo","group":"tacz:ammo","id":ammo_id,"count":rec["count"]},
                   "type":"tacz:gun_smith_table_crafting"}
         with open(os.path.join(eft_ammo_dir,path+".json"),"w") as f:
