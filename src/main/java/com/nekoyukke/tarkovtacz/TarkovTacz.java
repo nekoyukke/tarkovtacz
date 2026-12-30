@@ -49,6 +49,8 @@ public class TarkovTacz {
     public static final RegistryObject<Item> SPLINT = ITEMS.register("splint", MedicalItems.SplintItem::new);
     public static final RegistryObject<Item> PAINKILLER = ITEMS.register("painkiller", MedicalItems.PainkillerItem::new);
     public static final RegistryObject<Item> MEDKIT = ITEMS.register("medkit", MedicalItems.MedkitItem::new);
+    public static final RegistryObject<Item> TOURNIQUET = ITEMS.register("tourniquet", MedicalItems.TourniquetItem::new);
+    public static final RegistryObject<Item> CMS = ITEMS.register("cms", MedicalItems.CmsItem::new);
     public static final RegistryObject<MenuType<GridMenu>> GRID_MENU = MENUS.register("grid", () -> IForgeMenuType.create(GridMenu::new));
     public static final RegistryObject<MenuType<ChestGridMenu>> CHEST_MENU = MENUS.register("chest_grid", () -> IForgeMenuType.create(ChestGridMenu::new));
     public static final RegistryObject<RecipeSerializer<AmmoConvertRecipe>> AMMO_CONVERT_SERIALIZER =
@@ -64,7 +66,7 @@ public class TarkovTacz {
             out.accept(CHEST_RIG.get()); out.accept(BACKPACK.get()); out.accept(SECURE_POUCH.get());
             out.accept(CLEANING_KIT.get()); out.accept(BLANK_MAGAZINE.get());
             out.accept(KIT_AP.get()); out.accept(KIT_HP.get()); out.accept(KIT_TRACER.get()); out.accept(KIT_SUBSONIC.get());
-            out.accept(BANDAGE.get()); out.accept(SPLINT.get()); out.accept(PAINKILLER.get()); out.accept(MEDKIT.get());
+            out.accept(BANDAGE.get()); out.accept(TOURNIQUET.get()); out.accept(SPLINT.get()); out.accept(PAINKILLER.get()); out.accept(MEDKIT.get()); out.accept(CMS.get());
             for (String fam : List.of("stanag", "ak762", "ak545", "ak556", "sr25", "scarh", "fal", "g3",
                     "mp5", "ump", "vector", "mp7", "mp9", "pp2000", "glock", "m1911", "usp", "deagle",
                     "svd", "vss", "p90", "g36", "aug", "famas", "tavor",

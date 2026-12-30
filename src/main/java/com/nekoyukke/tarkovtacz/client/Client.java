@@ -115,11 +115,13 @@ public final class Client {
             for (int i = 0; i < 7; i++) {
                 if (hp[i] < max[i] - 0.5) anyDamage = true;
                 sb.append(labels[i]).append(hp[i] > 0 ? Math.max(1, (int) Math.floor(hp[i])) : 0);
-                if ((Net.clientBleedMask & (1 << i)) != 0) sb.append("~");
+                if ((Net.clientHeavyBleedMask & (1 << i)) != 0) sb.append("~~");
+                else if ((Net.clientBleedMask & (1 << i)) != 0) sb.append("~");
                 if ((Net.clientFractureMask & (1 << i)) != 0) sb.append("x");
                 if (i < 6) sb.append(" ");
             }
             if (Net.clientPainkillerTicks > 0) sb.append(" PK").append(Net.clientPainkillerTicks / 20).append("s");
+            else if (Net.clientInPain) sb.append(" PAIN");
             if (anyDamage || Net.clientBleedMask != 0 || Net.clientFractureMask != 0) {
                 String text = sb.toString();
                 int color = Net.clientBleedMask != 0 ? 0xFF7777 : 0xFFCC88;
@@ -205,6 +207,7 @@ public final class Client {
         reloadKeyWasDown = false; magReloadUntilTick = -1;
         AmmoTypes.restoreLocal(); // server-synced definitions must not leak into singleplayer
         Net.clientWeightKg = -1; Net.clientBodyHp = null; Net.clientBleedMask = 0; Net.clientFractureMask = 0;
+        Net.clientHeavyBleedMask = 0; Net.clientInPain = false;
         Net.clientPainkillerTicks = 0;
         Net.clientEquippedRig = ItemStack.EMPTY; Net.clientEquippedBackpack = ItemStack.EMPTY;
         Net.clientMedkitHeal = -1; Net.clientMedkitMaxCharges = -1; Net.clientPainkillerDurationTicks = -1;

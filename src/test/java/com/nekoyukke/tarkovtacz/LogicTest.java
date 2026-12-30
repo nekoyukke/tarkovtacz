@@ -798,7 +798,7 @@ class LogicTest {
         assertEquals(40, body.hp(BodyHealth.Part.ARM_L), 0.01);
         var r2 = body.applyDamage(BodyHealth.Part.ARM_L, 100f);
         assertEquals(40f, r2.appliedToPart(), 0.01);
-        assertEquals(60f, r2.spread(), 0.01);
+        assertEquals(42f, r2.spread(), 0.01); // EFT blacked arm spread x0.7
         assertFalse(r2.lethal());
         assertEquals(0, body.heal(BodyHealth.Part.ARM_L, 10f), 0.01); // blacked: no heal
         BodyHealth head = new BodyHealth();
@@ -964,5 +964,79 @@ class LogicTest {
     }
     @Test void gridStoreCapConstant() {
         assertTrue(GridStore.MAX_PLACEMENTS >= 80 && GridStore.MAX_PLACEMENTS <= 512);
+    }
+
+    @Test void fallFractureChanceCurve() {
+        assertEquals(0, BodyHealth.fallFractureChance(1, 2.5, 0.09), 1e-9); // small drop: never
+        assertEquals(0, BodyHealth.fallFractureChance(2.5, 2.5, 0.09), 1e-9);
+        assertEquals(0.225, BodyHealth.fallFractureChance(5, 2.5, 0.09), 1e-9);
+        assertEquals(0.675, BodyHealth.fallFractureChance(10, 2.5, 0.09), 1e-9);
+        assertEquals(0.95, BodyHealth.fallFractureChance(30, 2.5, 0.09), 1e-9); // capped
+        assertEquals(0, BodyHealth.fallFractureChance(Double.NaN, 2.5, 0.09), 1e-9);
+    }
+    @Test void blackedSpreadMultipliersEft() {
+        assertEquals(0.7, BodyHealth.defaultSpreadMultiplier(BodyHealth.Part.ARM_L), 1e-9);
+        assertEquals(1.0, BodyHealth.defaultSpreadMultiplier(BodyHealth.Part.LEG_R), 1e-9);
+        assertEquals(1.5, BodyHealth.defaultSpreadMultiplier(BodyHealth.Part.STOMACH), 1e-9);
+        BodyHealth body = new BodyHealth();
+        body.applyDamage(BodyHealth.Part.STOMACH, 70f); // blacked, not lethal
+        assertFalse(body.isLethal());
+        var r = body.applyDamage(BodyHealth.Part.STOMACH, 20f);
+        assertEquals(30f, r.spread(), 0.01); // 20 x 1.5 distributed
+    }
+    @Test void lightHeavyBleedingAndTreatmentSplit() {
+        BodyHealth body = new BodyHealth();
+        body.setBleedLevel(BodyHealth.Part.ARM_L, BodyHealth.BleedLevel.LIGHT);
+        body.setBleedLevel(BodyHealth.Part.LEG_L, BodyHealth.BleedLevel.HEAVY);
+        assertTrue(body.anyLightBleeding());
+        assertTrue(body.anyHeavyBleeding());
+        // bandage target = light only; tourniquet target = heavy only
+        assertEquals(BodyHealth.Part.ARM_L, body.worstBleedingPart(1, false));
+        assertEquals(BodyHealth.Part.LEG_L, body.worstBleedingPart(2, true));
+        float before = body.totalHp();
+        assertFalse(body.applyBleedTick(0.45f, 0.77f)); // not lethal
+        assertTrue(body.totalHp() < before);
+        assertTrue(body.stopBleeding(BodyHealth.Part.LEG_L));
+        assertTrue(body.hasFreshWound(BodyHealth.Part.LEG_L)); // EFT fresh wound
+        // NBT round trip keeps levels; v1 boolean migrates to light
+        BodyHealth back = BodyHealth.load(body.save());
+        assertEquals(BodyHealth.BleedLevel.LIGHT, back.bleedLevel(BodyHealth.Part.ARM_L));
+        assertTrue(back.hasFreshWound(BodyHealth.Part.LEG_L));
+    }
+    @Test void bleedingVitalBlackoutNotInstantDeath() {
+        BodyHealth body = new BodyHealth();
+        body.setHp(BodyHealth.Part.HEAD, 0.4f);
+        body.setBleedLevel(BodyHealth.Part.THORAX, BodyHealth.BleedLevel.HEAVY);
+        assertFalse(body.applyBleedTick(0.45f, 0.77f)); // head blacks from bleed
+        assertTrue(body.isBlackedOut(BodyHealth.Part.HEAD));
+        assertFalse(body.isLethal()); // EFT: not dead yet
+        assertTrue(body.applyDamage(BodyHealth.Part.ARM_L, 5f).lethal() == false);
+        assertTrue(body.applyDamage(BodyHealth.Part.HEAD, 1f).lethal()); // next hit kills
+    }
+    @Test void surgeryRestoresWithCapReduction() {
+        BodyHealth body = new BodyHealth();
+        body.applyDamage(BodyHealth.Part.LEG_L, 65f);
+        assertEquals(0, body.heal(BodyHealth.Part.LEG_L, 10f), 0.01);
+        float cap = body.surgery(BodyHealth.Part.LEG_L, 0.35);
+        assertEquals(65f * 0.35f, cap, 0.01);
+        assertEquals(1f, body.hp(BodyHealth.Part.LEG_L), 0.01);
+        assertEquals(cap, body.maxHp(BodyHealth.Part.LEG_L), 0.01);
+        body.heal(BodyHealth.Part.LEG_L, 100f);
+        assertEquals(cap, body.hp(BodyHealth.Part.LEG_L), 0.01); // heal stops at cap
+        assertEquals(-1f, body.surgery(BodyHealth.Part.HEAD, 0.35), 0.01); // vital: no
+        BodyHealth back = BodyHealth.load(body.save());
+        assertEquals(cap, back.maxHp(BodyHealth.Part.LEG_L), 0.01); // cap persists
+    }
+    @Test void painAndLegSpeedEft() {
+        BodyHealth body = new BodyHealth();
+        assertFalse(body.inPain());
+        body.setFractured(BodyHealth.Part.LEG_L, true);
+        assertTrue(body.inPain());
+        assertEquals(0.55, body.limbSpeedMultiplier(), 1e-9); // EFT -45%
+        body.setFractured(BodyHealth.Part.LEG_R, true);
+        assertEquals(0.55 * 0.55, body.limbSpeedMultiplier(), 1e-9);
+        body.applyPainkiller(1000);
+        assertFalse(body.inPain());
+        assertEquals(1.0, body.limbSpeedMultiplier(), 1e-9);
     }
 }

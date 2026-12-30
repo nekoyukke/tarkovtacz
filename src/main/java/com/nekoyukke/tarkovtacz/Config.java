@@ -24,6 +24,12 @@ public final class Config {
     public static final ForgeConfigSpec.DoubleValue TOTEM_VITAL_HEAL_FRACTION, TOTEM_OTHER_HEAL_FRACTION;
     public static final ForgeConfigSpec.IntValue PAINKILLER_TICKS, MEDKIT_CHARGES;
     public static final ForgeConfigSpec.DoubleValue MEDKIT_HEAL;
+    // v1.5.0 EFT-fidelity limb options
+    public static final ForgeConfigSpec.DoubleValue HEAVY_BLEED_CHANCE, LIGHT_BLEED_RATE, HEAVY_BLEED_RATE;
+    public static final ForgeConfigSpec.DoubleValue FALL_FRACTURE_THRESHOLD, FALL_FRACTURE_SLOPE;
+    public static final ForgeConfigSpec.DoubleValue SPREAD_ARM, SPREAD_LEG, SPREAD_STOMACH;
+    public static final ForgeConfigSpec.DoubleValue CMS_CAP_MIN, CMS_CAP_MAX;
+    public static final ForgeConfigSpec.IntValue CMS_USES, CMS_USE_TICKS;
     /** Client-only spec (tarkovtacz-client.toml). */
     public static final ForgeConfigSpec CLIENT_SPEC;
     public static final ForgeConfigSpec.BooleanValue DISABLE_ARCANA_AMMO_SWITCH_UI;
@@ -118,12 +124,29 @@ public final class Config {
         BLEED_CHANCE = b.defineInRange("bleedChance", 0.35, 0, 1);
         FRACTURE_CHANCE = b.defineInRange("fractureChance", 0.25, 0, 1);
         PAINKILLER_TICKS = b.defineInRange("painkillerTicks", 6000, 20, 72000);
-        MEDKIT_CHARGES = b.defineInRange("medkitCharges", 8, 1, 100);
-        MEDKIT_HEAL = b.comment("Limb HP restored per medkit use (most damaged part first).").defineInRange("medkitHeal", 45.0, 1, 440);
+        MEDKIT_CHARGES = b.comment("AI-2 HP pool (EFT 100). Config key name kept from v1.4.").defineInRange("medkitCharges", 100, 1, 10000);
+        MEDKIT_HEAL = b.comment("AI-2 max limb HP restored per use, drawn from the pool (EFT 50/use, pool 100).").defineInRange("medkitHeal", 50.0, 1, 440);
         TOTEM_VITAL_HEAL_FRACTION = b.comment("Totem of undying: head/thorax are raised to at least this fraction of their max HP (partial heal, not full).")
             .defineInRange("totemVitalHealFraction", 0.25, 0.01, 1.0);
         TOTEM_OTHER_HEAL_FRACTION = b.comment("Totem of undying: other parts are raised to at least this fraction of their max HP. Bleeding/fractures remain.")
             .defineInRange("totemOtherHealFraction", 0.10, 0, 1.0);
+        HEAVY_BLEED_CHANCE = b.comment("Share of gunshot bleeds that are heavy (bandage cannot stop heavy; tourniquet can).")
+            .defineInRange("heavyBleedChance", 0.4, 0, 1);
+        LIGHT_BLEED_RATE = b.comment("Light bleeding: limb HP drained from every non-blacked part per 2s tick (EFT ~1.36/6s).")
+            .defineInRange("lightBleedRate", 0.45, 0, 20);
+        HEAVY_BLEED_RATE = b.comment("Heavy bleeding: limb HP drained from every non-blacked part per 2s tick (EFT ~1.53/4s).")
+            .defineInRange("heavyBleedRate", 0.77, 0, 20);
+        FALL_FRACTURE_THRESHOLD = b.comment("Vanilla fall damage (HP) below which legs never fracture.")
+            .defineInRange("fallFractureThreshold", 2.5, 0, 20);
+        FALL_FRACTURE_SLOPE = b.comment("Fall fracture chance per leg = (fallDamageHp - threshold) * slope, capped 0.95.")
+            .defineInRange("fallFractureSlope", 0.09, 0, 1);
+        SPREAD_ARM = b.comment("Blacked arm damage distribution multiplier (EFT 0.7).").defineInRange("spreadArm", 0.7, 0, 5);
+        SPREAD_LEG = b.comment("Blacked leg damage distribution multiplier (EFT 1.0).").defineInRange("spreadLeg", 1.0, 0, 5);
+        SPREAD_STOMACH = b.comment("Blacked stomach damage distribution multiplier (EFT 1.5).").defineInRange("spreadStomach", 1.5, 0, 5);
+        CMS_USES = b.comment("CMS surgical kit uses (EFT 3).").defineInRange("cmsUses", 3, 1, 100);
+        CMS_USE_TICKS = b.comment("CMS surgery use time in ticks (EFT 16s = 320).").defineInRange("cmsUseTicks", 320, 20, 7200);
+        CMS_CAP_MIN = b.comment("CMS restored part max-HP cap fraction, min roll (EFT 0.25).").defineInRange("cmsCapMin", 0.25, 0.01, 1);
+        CMS_CAP_MAX = b.comment("CMS restored part max-HP cap fraction, max roll (EFT 0.45).").defineInRange("cmsCapMax", 0.45, 0.01, 1);
         b.pop(); b.push("equipAndSearch");
         ENABLE_EQUIP = b.comment("Chest rig / backpack can be worn (shift+right-click to equip, keys to open).").define("enableEquip", true);
         MAG_SEARCH_SCOPE = b.comment("Magazine reload search scope: inventory | containers | equipped | all")

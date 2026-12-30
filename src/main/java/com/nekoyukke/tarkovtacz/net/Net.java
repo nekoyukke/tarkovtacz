@@ -10,7 +10,7 @@ import net.minecraftforge.network.*;
 import net.minecraftforge.network.simple.SimpleChannel;
 
 public final class Net {
-    private static final String VERSION = "5";
+    private static final String VERSION = "6";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
         new ResourceLocation(TarkovTacz.MODID, "main"), () -> VERSION, VERSION::equals, VERSION::equals);
     private Net() {}
@@ -126,7 +126,8 @@ public final class Net {
     // the HUD/tooltips/reload-key detection need), filled by StatusSync.
     public static volatile float clientWeightKg = -1;
     public static volatile float[] clientBodyHp = null;
-    public static volatile int clientBleedMask = 0, clientFractureMask = 0, clientPainkillerTicks = 0;
+    public static volatile int clientBleedMask = 0, clientFractureMask = 0, clientHeavyBleedMask = 0, clientPainkillerTicks = 0;
+    public static volatile boolean clientInPain = false;
     public static volatile float clientWeightSoftKg = 25f, clientWeightHardKg = 60f;
     public static volatile float clientMedkitHeal = -1f;
     public static volatile int clientMedkitMaxCharges = -1, clientPainkillerDurationTicks = -1;
@@ -134,7 +135,8 @@ public final class Net {
         net.minecraft.world.item.ItemStack.EMPTY;
     public static volatile net.minecraft.world.item.ItemStack clientEquippedBackpack =
         net.minecraft.world.item.ItemStack.EMPTY;
-    public record StatusSync(float weightKg, float[] hp, int bleedMask, int fractureMask, int painkillerTicks,
+    public record StatusSync(float weightKg, float[] hp, int bleedMask, int fractureMask, int heavyBleedMask,
+                             boolean inPain, int painkillerTicks,
                              float softKg, float hardKg, float medkitHeal, int medkitMaxCharges,
                              int painkillerDurationTicks,
                              boolean rigChanged, net.minecraft.world.item.ItemStack rig,
@@ -142,7 +144,8 @@ public final class Net {
         void encode(FriendlyByteBuf b) {
             b.writeFloat(weightKg);
             for (int i = 0; i < 7; i++) b.writeFloat(hp != null && i < hp.length ? hp[i] : 0);
-            b.writeVarInt(bleedMask); b.writeVarInt(fractureMask); b.writeVarInt(painkillerTicks);
+            b.writeVarInt(bleedMask); b.writeVarInt(fractureMask); b.writeVarInt(heavyBleedMask);
+            b.writeBoolean(inPain); b.writeVarInt(painkillerTicks);
             b.writeFloat(softKg); b.writeFloat(hardKg); b.writeFloat(medkitHeal);
             b.writeVarInt(medkitMaxCharges); b.writeVarInt(painkillerDurationTicks);
             b.writeBoolean(rigChanged);
@@ -153,14 +156,15 @@ public final class Net {
         static StatusSync decode(FriendlyByteBuf b) {
             float w = b.readFloat(); float[] hp = new float[7];
             for (int i = 0; i < 7; i++) hp[i] = b.readFloat();
-            int bleed = b.readVarInt(), fracture = b.readVarInt(), pain = b.readVarInt();
+            int bleed = b.readVarInt(), fracture = b.readVarInt(), heavy = b.readVarInt();
+            boolean inPain = b.readBoolean(); int pain = b.readVarInt();
             float soft = b.readFloat(), hard = b.readFloat(), heal = b.readFloat();
             int charges = b.readVarInt(), duration = b.readVarInt();
             boolean rigChanged = b.readBoolean();
             var rig = b.readItem();
             boolean backpackChanged = b.readBoolean();
             var backpack = b.readItem();
-            return new StatusSync(w, hp, bleed, fracture, pain, soft, hard, heal, charges, duration,
+            return new StatusSync(w, hp, bleed, fracture, heavy, inPain, pain, soft, hard, heal, charges, duration,
                 rigChanged, rig, backpackChanged, backpack);
         }
         static void handle(StatusSync m, java.util.function.Supplier<NetworkEvent.Context> ctx) {
@@ -168,6 +172,7 @@ public final class Net {
                 if (ctx.get().getDirection() == NetworkDirection.PLAY_TO_CLIENT) {
                     clientWeightKg = m.weightKg(); clientBodyHp = m.hp();
                     clientBleedMask = m.bleedMask(); clientFractureMask = m.fractureMask();
+                    clientHeavyBleedMask = m.heavyBleedMask(); clientInPain = m.inPain();
                     clientPainkillerTicks = m.painkillerTicks();
                     clientWeightSoftKg = m.softKg(); clientWeightHardKg = m.hardKg();
                     clientMedkitHeal = m.medkitHeal(); clientMedkitMaxCharges = m.medkitMaxCharges();

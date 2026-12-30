@@ -35,13 +35,13 @@ import java.util.List;
 public final class MedicalItems {
     private MedicalItems() {}
 
-    public static final int DEFAULT_BANDAGE_USE_TICKS = 60;       // 3s
+    public static final int DEFAULT_BANDAGE_USE_TICKS = 40;       // 2s (EFT bandage)
     public static final int DEFAULT_SPLINT_USE_TICKS = 100;       // 5s
     public static final int DEFAULT_PAINKILLER_USE_TICKS = 40;    // 2s
     public static final int DEFAULT_PAINKILLER_DURATION_TICKS = 2400; // 2min
-    public static final int DEFAULT_MEDKIT_USE_TICKS = 80;        // 4s
-    public static final int DEFAULT_MEDKIT_MAX_CHARGES = 5;
-    public static final float DEFAULT_MEDKIT_HEAL_PER_CHARGE = 25f;
+    public static final int DEFAULT_MEDKIT_USE_TICKS = 40;        // 2s (EFT AI-2)
+    public static final int DEFAULT_MEDKIT_MAX_CHARGES = 100; // AI-2 HP pool (EFT)
+    public static final float DEFAULT_MEDKIT_HEAL_PER_CHARGE = 50f; // max per use (EFT)
 
     public static volatile int bandageUseTicks = DEFAULT_BANDAGE_USE_TICKS;
     public static volatile int splintUseTicks = DEFAULT_SPLINT_USE_TICKS;
@@ -50,6 +50,10 @@ public final class MedicalItems {
     public static volatile int medkitUseTicks = DEFAULT_MEDKIT_USE_TICKS;
     public static volatile int medkitMaxCharges = DEFAULT_MEDKIT_MAX_CHARGES;
     public static volatile float medkitHealPerCharge = DEFAULT_MEDKIT_HEAL_PER_CHARGE;
+    public static volatile int tourniquetUseTicks = 60;  // 3s (EFT CAT)
+    public static volatile int cmsUseTicks = 320;        // 16s (EFT CMS)
+    public static volatile int cmsMaxUses = 3;
+    public static volatile double cmsCapMin = 0.25, cmsCapMax = 0.45;
 
     private static void msg(Player p, String key, Object... args) {
         p.displayClientMessage(Component.translatable(key, args), true);
@@ -104,15 +108,15 @@ public final class MedicalItems {
         }
     }
 
-    /** Stops bleeding on the worst bleeding part (thorax first). */
+    /** Stops LIGHT bleeding only (EFT bandage; heavy needs a tourniquet). */
     public static class BandageItem extends MedicalItem {
         public BandageItem() { super(8); }
         @Override protected int useTicks() { return bandageUseTicks; }
-        @Override protected boolean canUse(BodyHealth body, ItemStack stack) { return body.anyBleeding(); }
+        @Override protected boolean canUse(BodyHealth body, ItemStack stack) { return body.anyLightBleeding(); }
         @Override protected String failMsgKey() { return "msg.tarkovtacz.no_bleeding"; }
         @Override protected SoundEvent sound() { return SoundEvents.WOOL_PLACE; }
         @Override protected boolean applyEffect(Player player, BodyHealth body, ItemStack stack) {
-            BodyHealth.Part part = body.worstBleedingPart();
+            BodyHealth.Part part = body.worstBleedingPart(1, false);
             if (part == null || !body.stopBleeding(part)) return false;
             msg(player, "msg.tarkovtacz.bandage_used", Component.translatable(part.langKey()));
             return true;
@@ -171,42 +175,49 @@ public final class MedicalItems {
     }
 
     /**
-     * AI-2 style medkit: each charge heals the most-damaged healable part.
-     * Charges live in stack NBT "tarkovtacz_charges"; a fresh stack (no tag)
-     * is full. Blacked-out parts are not healed.
+     * AI-2 medkit (EFT): HP pool (default 100), up to medkitHealPerCharge
+     * (default 50) restored per use, drawn from the pool. Pool lives in
+     * stack NBT "tarkovtacz_pool"; a fresh stack is full. Old v1.4 stacks
+     * with "tarkovtacz_charges" migrate at 25 HP per old charge.
+     * Blacked-out parts are not healed; bleeding is not stopped (EFT).
      */
     public static class MedkitItem extends MedicalItem {
-        public static final String CHARGES_KEY = "tarkovtacz_charges";
+        public static final String POOL_KEY = "tarkovtacz_pool";
+        public static final String CHARGES_KEY = "tarkovtacz_charges"; // v1.4 migration
 
         public MedkitItem() { super(1); }
         @Override protected int useTicks() { return medkitUseTicks; }
         @Override protected boolean canUse(BodyHealth body, ItemStack stack) {
-            return charges(stack) > 0 && body.hasHealableDamage();
+            return pool(stack) > 0 && body.hasHealableDamage();
         }
         @Override protected String failMsgKey() { return "msg.tarkovtacz.nothing_to_heal"; }
         @Override protected SoundEvent sound() { return SoundEvents.BONE_MEAL_USE; }
         @Override protected boolean consumeWholeItem() { return false; }
 
-        public static int charges(ItemStack stack) {
-            if (stack == null || stack.isEmpty() || !stack.hasTag()
-                    || !stack.getTag().contains(CHARGES_KEY))
-                return Math.max(0, medkitMaxCharges);
-            return Math.max(0, Math.min(Math.max(0, medkitMaxCharges),
-                stack.getTag().getInt(CHARGES_KEY)));
+        public static int pool(ItemStack stack) {
+            int max = Math.max(0, medkitMaxCharges);
+            if (stack == null || stack.isEmpty() || !stack.hasTag()) return max;
+            if (stack.getTag().contains(POOL_KEY))
+                return Math.max(0, Math.min(max, stack.getTag().getInt(POOL_KEY)));
+            if (stack.getTag().contains(CHARGES_KEY))
+                return Math.max(0, Math.min(max, stack.getTag().getInt(CHARGES_KEY) * 25));
+            return max;
         }
 
-        public static void setCharges(ItemStack stack, int charges) {
-            stack.getOrCreateTag().putInt(CHARGES_KEY,
-                Math.max(0, Math.min(Math.max(0, medkitMaxCharges), charges)));
+        public static void setPool(ItemStack stack, int pool) {
+            stack.getOrCreateTag().putInt(POOL_KEY,
+                Math.max(0, Math.min(Math.max(0, medkitMaxCharges), pool)));
+            stack.getTag().remove(CHARGES_KEY);
         }
 
         @Override protected boolean applyEffect(Player player, BodyHealth body, ItemStack stack) {
-            BodyHealth.HealResult r = body.healMostDamaged(medkitHealPerCharge);
+            float budget = Math.min(medkitHealPerCharge, pool(stack));
+            BodyHealth.HealResult r = body.healMostDamaged(budget);
             if (r.part() == null || r.healed() <= 0) return false;
             if (!player.getAbilities().instabuild) {
-                int left = charges(stack) - 1;
+                int left = pool(stack) - (int) Math.ceil(r.healed());
                 if (left <= 0) stack.shrink(1);
-                else setCharges(stack, left);
+                else setPool(stack, left);
             }
             msg(player, "msg.tarkovtacz.medkit_used",
                 Component.translatable(r.part().langKey()),
@@ -218,12 +229,77 @@ public final class MedicalItems {
             boolean synced = l != null && l.isClientSide
                 && com.nekoyukke.tarkovtacz.net.Net.clientMedkitMaxCharges > 0;
             float heal = synced ? com.nekoyukke.tarkovtacz.net.Net.clientMedkitHeal : medkitHealPerCharge;
-            int maxCharges = synced ? com.nekoyukke.tarkovtacz.net.Net.clientMedkitMaxCharges
+            int maxPool = synced ? com.nekoyukke.tarkovtacz.net.Net.clientMedkitMaxCharges
                 : Math.max(0, medkitMaxCharges);
             tip.add(Component.translatable("tooltip.tarkovtacz.medkit_ai2",
                 String.format("%.0f", heal)));
             tip.add(Component.translatable("tooltip.tarkovtacz.medkit_charges",
-                charges(s), maxCharges));
+                pool(s), maxPool));
+        }
+    }
+
+    /** Tourniquet (EFT CAT/Esmarch): stops HEAVY bleeding only, leaves a
+     *  fresh wound. Single use. */
+    public static class TourniquetItem extends MedicalItem {
+        public TourniquetItem() { super(4); }
+        @Override protected int useTicks() { return tourniquetUseTicks; }
+        @Override protected boolean canUse(BodyHealth body, ItemStack stack) { return body.anyHeavyBleeding(); }
+        @Override protected String failMsgKey() { return "msg.tarkovtacz.no_heavy_bleeding"; }
+        @Override protected SoundEvent sound() { return SoundEvents.WOOL_PLACE; }
+        @Override protected boolean applyEffect(Player player, BodyHealth body, ItemStack stack) {
+            BodyHealth.Part part = body.worstBleedingPart(2, true);
+            if (part == null || !body.stopBleeding(part)) return false;
+            msg(player, "msg.tarkovtacz.tourniquet_used", Component.translatable(part.langKey()));
+            return true;
+        }
+        @Override public void appendHoverText(ItemStack s, Level l, List<Component> tip, TooltipFlag f) {
+            tip.add(Component.translatable("tooltip.tarkovtacz.tourniquet"));
+        }
+    }
+
+    /**
+     * CMS surgical kit (EFT): restores a blacked limb/stomach to 1 HP with
+     * max-HP cap rolled to cmsCapMin..cmsCapMax of original. 3 uses, 16s.
+     * Uses live in stack NBT "tarkovtacz_uses"; fresh stack is full.
+     */
+    public static class CmsItem extends MedicalItem {
+        public static final String USES_KEY = "tarkovtacz_uses";
+        public CmsItem() { super(1); }
+        @Override protected int useTicks() { return cmsUseTicks; }
+        @Override protected boolean canUse(BodyHealth body, ItemStack stack) {
+            return uses(stack) > 0 && body.firstBlackedOperablePart() != null;
+        }
+        @Override protected String failMsgKey() { return "msg.tarkovtacz.no_blacked_part"; }
+        @Override protected SoundEvent sound() { return SoundEvents.BONE_MEAL_USE; }
+        @Override protected boolean consumeWholeItem() { return false; }
+
+        public static int uses(ItemStack stack) {
+            int max = Math.max(0, cmsMaxUses);
+            if (stack == null || stack.isEmpty() || !stack.hasTag()
+                    || !stack.getTag().contains(USES_KEY)) return max;
+            return Math.max(0, Math.min(max, stack.getTag().getInt(USES_KEY)));
+        }
+
+        @Override protected boolean applyEffect(Player player, BodyHealth body, ItemStack stack) {
+            BodyHealth.Part part = body.firstBlackedOperablePart();
+            if (part == null) return false;
+            double lo = Math.min(cmsCapMin, cmsCapMax), hi = Math.max(cmsCapMin, cmsCapMax);
+            double frac = lo + Math.random() * Math.max(0, hi - lo);
+            float cap = body.surgery(part, frac);
+            if (cap < 0) return false;
+            if (!player.getAbilities().instabuild) {
+                int left = uses(stack) - 1;
+                if (left <= 0) stack.shrink(1);
+                else stack.getOrCreateTag().putInt(USES_KEY, left);
+            }
+            msg(player, "msg.tarkovtacz.cms_used", Component.translatable(part.langKey()),
+                String.format("%.0f", cap));
+            return true;
+        }
+
+        @Override public void appendHoverText(ItemStack s, Level l, List<Component> tip, TooltipFlag f) {
+            tip.add(Component.translatable("tooltip.tarkovtacz.cms"));
+            tip.add(Component.translatable("tooltip.tarkovtacz.cms_uses", uses(s), Math.max(0, cmsMaxUses)));
         }
     }
 }

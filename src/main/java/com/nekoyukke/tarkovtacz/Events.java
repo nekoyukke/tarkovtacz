@@ -1087,6 +1087,10 @@ public final class Events {
         MedicalItems.painkillerDurationTicks = Config.PAINKILLER_TICKS.get();
         MedicalItems.medkitMaxCharges = Config.MEDKIT_CHARGES.get();
         MedicalItems.medkitHealPerCharge = Config.MEDKIT_HEAL.get().floatValue();
+        MedicalItems.cmsUseTicks = Config.CMS_USE_TICKS.get();
+        MedicalItems.cmsMaxUses = Config.CMS_USES.get();
+        MedicalItems.cmsCapMin = Config.CMS_CAP_MIN.get();
+        MedicalItems.cmsCapMax = Config.CMS_CAP_MAX.get();
         Weights.setOverrides(new ArrayList<>(Config.WEIGHT_OVERRIDES.get()));
     }
     private static Weights.PenaltyParams penaltyParams() {
@@ -1110,10 +1114,11 @@ public final class Events {
         boolean limbEnabled = Config.ENABLE_LIMB_DAMAGE.get();
         BodyHealth body = BodyHealth.load(player);
         float[] hp = new float[BodyHealth.Part.values().length];
-        int bleed = 0, fracture = 0;
+        int bleed = 0, fracture = 0, heavyBleed = 0;
         for (BodyHealth.Part part : BodyHealth.Part.values()) {
             hp[part.ordinal()] = limbEnabled ? (float) body.hp(part) : -1f; // -1: HUD hidden
             if (limbEnabled && body.isBleeding(part)) bleed |= 1 << part.ordinal();
+            if (limbEnabled && body.bleedLevel(part) == BodyHealth.BleedLevel.HEAVY) heavyBleed |= 1 << part.ordinal();
             if (limbEnabled && body.isFractured(part)) fracture |= 1 << part.ordinal();
         }
         float kg = Config.ENABLE_WEIGHT.get() && !player.getAbilities().instabuild && !player.isSpectator()
@@ -1129,7 +1134,8 @@ public final class Events {
         boolean rigChanged = last == null || !last[0].equals(snapshot[0]);
         boolean backpackChanged = last == null || !last[1].equals(snapshot[1]);
         com.nekoyukke.tarkovtacz.net.Net.sendStatus(player,
-            new com.nekoyukke.tarkovtacz.net.Net.StatusSync(kg, hp, bleed, fracture,
+            new com.nekoyukke.tarkovtacz.net.Net.StatusSync(kg, hp, bleed, fracture, heavyBleed,
+                limbEnabled && body.inPain(),
                 limbEnabled ? body.painkillerTicks() : 0,
                 (float) params.softKg(), (float) params.hardKg(),
                 Config.MEDKIT_HEAL.get().floatValue(), Config.MEDKIT_CHARGES.get(),
@@ -1151,16 +1157,25 @@ public final class Events {
             if (body.restoreVitalFloor()) bodyDirty = true;
         } else if (!creative && !spectator && player.isAlive()) {
             if (body.painkillerTicks() > 0) { body.tickPainkiller(10); bodyDirty = true; }
-            // Bleeding every 40 ticks. Cadence must use the same offset as
-            // the 10-tick gate above: (now+id)%40==0 is reachable for every
-            // entity id, now%40==0 was not (bleeding never progressed for
-            // id%10 != 0).
+            body.tickFreshWounds(10);
+            // Blacked stomach: energy/hydration drain much faster (EFT x5).
+            if (body.isBlackedOut(BodyHealth.Part.STOMACH))
+                player.causeFoodExhaustion(0.02f);
+            // Pain (fracture/blacked/heavy bleed, no painkiller): no sprint (EFT).
+            if (body.inPain() && (body.isFractured(BodyHealth.Part.LEG_L)
+                    || body.isFractured(BodyHealth.Part.LEG_R)
+                    || body.isBlackedOut(BodyHealth.Part.LEG_L)
+                    || body.isBlackedOut(BodyHealth.Part.LEG_R)) && player.isSprinting())
+                player.setSprinting(false);
+            // Bleeding every 40 ticks (2s). Cadence must use the same offset
+            // as the 10-tick gate: (now+id)%40==0 is reachable for every id.
+            // EFT: light ~1.36 HP/6s, heavy ~1.53 HP/4s from every
+            // non-blacked part; head/thorax bleeding to 0 does not kill
+            // until total HP is exhausted or more damage lands.
             if ((now + player.getId()) % 40 == 0 && body.anyBleeding()) {
-                boolean lethal = false;
-                for (BodyHealth.Part part : BodyHealth.Part.values()) {
-                    if (!body.isBleeding(part)) continue;
-                    if (body.applyDamage(part, 1.0f).lethal()) lethal = true;
-                }
+                boolean lethal = body.applyBleedTick(
+                    Config.LIGHT_BLEED_RATE.get().floatValue(),
+                    Config.HEAVY_BLEED_RATE.get().floatValue());
                 bodyDirty = true;
                 BodyHealth.save(player, body); bodyDirty = false;
                 if (lethal) {
@@ -1169,8 +1184,7 @@ public final class Events {
                     bleedGuard = true;
                     try { player.hurt(player.damageSources().magic(), 0.5f); }
                     finally { bleedGuard = false; }
-                    if (body.isBlackedOut(BodyHealth.Part.STOMACH))
-                        player.causeFoodExhaustion(0.5f);
+                    player.causeFoodExhaustion(body.anyHeavyBleeding() ? 0.1f : 0.05f);
                 }
             }
             // Vanilla healing (food regen, potions) restores limbs too,
@@ -1329,6 +1343,19 @@ public final class Events {
             // at >= 1 HP.
             boolean vanillaSurvives = player.getHealth() - effective > 0;
             r = body.applyDamageSpread(limbAmount, vanillaSurvives ? 1f : 0f);
+        } else if (kind == BodyHealth.DamageKind.FALL) {
+            // EFT fall: both legs take the damage; fracture chance per leg
+            // rises with fall height (vanilla fall damage HP). Small drops
+            // never fracture. Light bleeding is possible on hard falls.
+            double fracChance = BodyHealth.fallFractureChance(effective,
+                Config.FALL_FRACTURE_THRESHOLD.get(), Config.FALL_FRACTURE_SLOPE.get());
+            r = null;
+            for (BodyHealth.Part leg : new BodyHealth.Part[]{BodyHealth.Part.LEG_L, BodyHealth.Part.LEG_R}) {
+                BodyHealth.DamageResult lr = body.applyDamage(leg, limbAmount / 2f, kind, RNG,
+                    Config.BLEED_CHANCE.get() * 0.3, fracChance, 0.0,
+                    Config.SPREAD_LEG.get());
+                if (r == null || lr.lethal()) r = lr;
+            }
         } else {
             double relHeight = 0.65;
             var direct = source.getDirectEntity();
@@ -1338,8 +1365,15 @@ public final class Events {
                     && source.getEntity() instanceof LivingEntity attacker)
                 relHeight = (attacker.getEyeY() - player.getY()) / Math.max(0.1, player.getBbHeight());
             BodyHealth.Part part = BodyHealth.estimatePart(relHeight, kind, RNG);
+            double heavyChance = kind == BodyHealth.DamageKind.GUNSHOT
+                ? Config.HEAVY_BLEED_CHANCE.get()
+                : kind == BodyHealth.DamageKind.EXPLOSION ? 0.15 : 0.0;
+            double spreadMul = part.isArm() ? Config.SPREAD_ARM.get()
+                : part.isLeg() ? Config.SPREAD_LEG.get()
+                : part == BodyHealth.Part.STOMACH ? Config.SPREAD_STOMACH.get() : 1.0;
             r = body.applyDamage(part, limbAmount, kind, RNG,
-                Config.BLEED_CHANCE.get(), Config.FRACTURE_CHANCE.get());
+                Config.BLEED_CHANCE.get(), Config.FRACTURE_CHANCE.get(),
+                heavyChance, spreadMul);
         }
         BodyHealth.save(player, body);
         syncStatus(player);

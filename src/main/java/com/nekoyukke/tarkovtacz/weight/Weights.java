@@ -195,6 +195,8 @@ public final class Weights {
         if (path.contains("splint")) return 0.10;
         if (path.contains("painkiller")) return 0.05;
         if (path.contains("medkit") || path.contains("ai2") || path.contains("ai_2")) return 0.35;
+        if (path.contains("tourniquet")) return 0.08;
+        if (path.equals("cms") || path.contains("surgical")) return 0.40;
         if (path.contains("cleaning_kit")) return 0.30;
         if (path.contains("ammo_kit")) return 0.20;
         if (path.contains("blank_magazine")) return 0.15;
