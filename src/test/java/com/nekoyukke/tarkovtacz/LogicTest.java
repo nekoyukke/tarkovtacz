@@ -1,5 +1,6 @@
 package com.nekoyukke.tarkovtacz;
 
+import com.nekoyukke.tarkovtacz.client.MagazineRenderMath;
 import com.nekoyukke.tarkovtacz.grid.*;
 import com.nekoyukke.tarkovtacz.health.BodyHealth;
 import com.nekoyukke.tarkovtacz.weight.Weights;
@@ -336,9 +337,7 @@ class LogicTest {
         assertTrue(cost995.count() < cost855.count()); // higher tier: fewer rounds
         assertTrue(cost995.materials().size() > cost855.materials().size()); // + penetrator materials
         assertTrue(cost995.materials().stream().anyMatch(m -> m.id().equals("forge:ingots/iron")));
-        // kit converts at most one batch: no 64-round M995 from one cheap kit
-        assertEquals(cost995.count(), AmmoTypes.kitConvertLimit(m995));
-        assertTrue(AmmoTypes.kitConvertLimit(m995) < 64);
+        assertTrue(cost995.count() < 64); // one high-tier batch is below a full stack
         // unknown caliber: default base cost fallback
         assertEquals(AmmoTypes.DEFAULT_BASE_COST, AmmoTypes.baseCostFor("pack:weirdcal"));
         // config baseCost override is honored
@@ -1038,5 +1037,30 @@ class LogicTest {
         body.applyPainkiller(1000);
         assertFalse(body.inPain());
         assertEquals(1.0, body.limbSpeedMultiplier(), 1e-9);
+    }
+
+    @Test void magazineRenderShapeByFamilyAndCapacity() {
+        var stanag30 = MagazineRenderMath.shape("stanag", 30, false);
+        var stanag60 = MagazineRenderMath.shape("stanag", 60, false);
+        var drum100 = MagazineRenderMath.shape("stanag", 100, false);
+        var glock17 = MagazineRenderMath.shape("glock", 17, false);
+        var ak30 = MagazineRenderMath.shape("ak762", 30, false);
+        assertTrue(stanag60.length() > stanag30.length());
+        assertTrue(drum100.drum() && drum100.width() > stanag30.width() && drum100.depth() > stanag30.depth());
+        assertTrue(glock17.pistol() && glock17.width() < stanag30.width() && glock17.curve() < stanag30.curve());
+        assertTrue(ak30.curve() > stanag30.curve());
+        assertTrue(MagazineRenderMath.shape("p90", 50, false).width() > stanag30.width());
+        assertNotEquals(stanag30.bodyColor(), MagazineRenderMath.shape("", 30, true).bodyColor());
+    }
+    @Test void magazineWitnessStripRespectsCheck() {
+        assertEquals(0.0, MagazineRenderMath.indicatorFraction(0, 30, false), 1e-9);
+        assertEquals(10.0 / 30.0, MagazineRenderMath.indicatorFraction(10, 30, true), 1e-9);
+        // unchecked: same coarse buckets as tooltip/HUD, no exact leak
+        assertEquals(1.0 / 3.0, MagazineRenderMath.indicatorFraction(1, 30, false), 1e-9);
+        assertEquals(1.0 / 3.0, MagazineRenderMath.indicatorFraction(10, 30, false), 1e-9);
+        assertEquals(0.5, MagazineRenderMath.indicatorFraction(11, 30, false), 1e-9);
+        assertEquals(2.0 / 3.0, MagazineRenderMath.indicatorFraction(25, 30, false), 1e-9);
+        assertEquals(1.0, MagazineRenderMath.indicatorFraction(30, 30, false), 1e-9);
+        assertEquals(1.0, MagazineRenderMath.indicatorFraction(999, 30, true), 1e-9);
     }
 }

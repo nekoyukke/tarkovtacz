@@ -10,7 +10,6 @@ public final class Config {
     public static final ForgeConfigSpec.DoubleValue JAM_BASE, JAM_CONDITION_FACTOR, JAM_HEAT_FACTOR, CONDITION_WEAR, HEAT_PER_SHOT;
     public static final ForgeConfigSpec.DoubleValue DMG_AP, DMG_HP, DMG_TRACER, DMG_SUBSONIC, DMG_CAP;
     public static final ForgeConfigSpec.DoubleValue AMMO_DAMAGE_MUL, PEN_CURVE_STEEPNESS, ARMOR_RATING_PER_POINT, MIN_PEN_FACTOR, VELOCITY_FALLOFF;
-    public static final ForgeConfigSpec.BooleanValue LEGACY_CRAFTING_RECIPES;
     public static final ForgeConfigSpec.IntValue PACK_TICKS_PER_ROUND, DROPPED_MAG_PICKUP_DELAY;
     public static final ForgeConfigSpec.DoubleValue FAST_RELOAD_FACTOR, DROPPED_MAG_CONDITION_DAMAGE;
     public static final ForgeConfigSpec.ConfigValue<List<? extends String>> PROFILES, SIZE_OVERRIDES, FAMILY_CAPS;
@@ -34,6 +33,7 @@ public final class Config {
     public static final ForgeConfigSpec CLIENT_SPEC;
     public static final ForgeConfigSpec.BooleanValue DISABLE_ARCANA_AMMO_SWITCH_UI;
     public static final ForgeConfigSpec.BooleanValue HIDE_TACZ_GUN_HUD;
+    public static final ForgeConfigSpec.BooleanValue RENDER_MAGAZINE_3D;
 
     static {
         ForgeConfigSpec.Builder cb = new ForgeConfigSpec.Builder();
@@ -54,6 +54,14 @@ public final class Config {
             "TaCZ overlays and stay visible. Set to false to bring TaCZ's HUD back.",
             "(TaCZ also has its own client option render.GunHUDEnable; this toggle does not modify it.)")
             .define("hideTaczGunHud", true);
+        cb.pop();
+        cb.push("rendering");
+        RENDER_MAGAZINE_3D = cb.comment(
+            "Render magazine items as a 3D curved box magazine (shape follows family/capacity,",
+            "loaded magazines show a cartridge in the feed lips and a witness strip; the strip",
+            "is quantized to the magazine-check buckets while unchecked).",
+            "Set to false to use the flat 2D magazine texture instead.")
+            .define("renderMagazine3d", true);
         cb.pop();
         CLIENT_SPEC = cb.build();
     }
@@ -89,7 +97,6 @@ public final class Config {
         PEN_CURVE_STEEPNESS = b.comment("Penetration curve steepness: smaller = sharper threshold at penetration == armor rating.").defineInRange("penetrationCurveSteepness", 8.0, 0.5, 50);
         ARMOR_RATING_PER_POINT = b.comment("Vanilla armor points -> Tarkov-scale armor rating (diamond 20 -> 50 at 2.5).").defineInRange("armorRatingPerPoint", 2.5, 0, 10);
         MIN_PEN_FACTOR = b.comment("Minimum fraction of damage through armor even when penetration is far below armor rating.").defineInRange("minPenetrationFactor", 0.05, 0, 1);
-        LEGACY_CRAFTING_RECIPES = b.comment("Re-enable crafting-table ammo conversion recipes (default: use the TaCZ Gun Smith Table).").define("legacyCraftingTableAmmoRecipes", false);
         PACK_TICKS_PER_ROUND = b.defineInRange("packTicksPerRound", 12, 1, 200);
         FAST_RELOAD_FACTOR = b.comment("Double-tap reload: remaining time multiplier; old magazine is dropped.").defineInRange("fastReloadTimeFactor", 0.6, 0.1, 1.0);
         DROPPED_MAG_PICKUP_DELAY = b.defineInRange("droppedMagazinePickupDelayTicks", 80, 0, 1200);

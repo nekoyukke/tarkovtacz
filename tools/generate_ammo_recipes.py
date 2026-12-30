@@ -254,7 +254,7 @@ def main():
                        "glowColor is RGB hex (#FF3B30) or [r,g,b]; glowEvery = glow every Nth shot (0 = never); "
                        "glowIntensity 0-2; hitGlow = glow effect on hit. "
                        "baseCost is the caliber's base production cost (TaCZ existing ammo recipe values); "
-                       "workbench/kit cost scales it by costTier. "
+                       "workbench cost scales it by costTier. "
                        "Apply edits with /tarkovtacz ammo reload (OP) or restart.",
            "version": 3, "calibers": calibers}
     res = os.path.join(root,"src/main/resources/assets/tarkovtacz/ammo_types_default.json")
@@ -279,7 +279,7 @@ def main():
         with open(os.path.join(outdir,"ammo",f"{v['caliber']}_{v['id']}.json"),"w") as f:
             json.dump(recipe,f,indent=1); f.write("\n")
         n+=1
-    # magazines / blank frame / kits / cleaning kit as custom results in the ammo tab group
+    # magazines / blank frame / cleaning kit as custom results in the ammo tab group
     def custom(name, item, count, nbt, mats):
         r = {"materials":[{"item":({"tag":m[0]} if m[0].startswith("forge:") else {"item":m[0]}),"count":m[1]} for m in mats],
              "result":{"type":"custom","group":"tacz:ammo",
@@ -292,9 +292,12 @@ def main():
         # requires Arcana (modid taczexpands): gate them on it so they do
         # not clutter the workbench in gunpack-less environments. (A gunpack
         # is not a mod, so forge:mod_loaded cannot test for it directly.)
-        eft_r = dict(r, conditions=[{"type":"forge:mod_loaded","modid":"taczexpands"}])
+        eft_r = {"conditions":[{"type":"forge:mod_loaded","modid":"taczexpands"}], **r}
         with open(os.path.join(eftdir,name+".json"),"w") as f: json.dump(eft_r,f,indent=1); f.write("\n")
     # family magazine materials must stay unique per family (same trick as old crafting recipes)
+    # Clear stale eft-namespace output before custom() writes fresh copies.
+    eft_root = os.path.join(root,"src/main/resources/data/eft")
+    if os.path.isdir(eft_root): shutil.rmtree(eft_root)
     fam_extra = {"stanag":"minecraft:iron_nugget","ak762":"minecraft:coal","ak545":"minecraft:redstone",
                  "sr25":"minecraft:ender_pearl","scarh":"minecraft:blaze_powder","fal":"minecraft:flint",
                  "g3":"minecraft:gunpowder","mp5":"minecraft:slime_ball","glock":"minecraft:gold_nugget",
@@ -310,8 +313,6 @@ def main():
                  "sv99":"minecraft:stick","vpo101":"minecraft:oak_log"}
     fam_cap = {"glock":17,"m1911":7,"usp":12,"deagle":7,"svd":10,"sr25":20,"scarh":20,"fal":20,"g3":20,"vss":20,"p90":50,"vector":33,
                "qsz92":20,"mp443":17,"fn57":20,"ucp":20,"ash12":20,"vks":5,"ak50":10,"qbz95":30,"sr2":30,"sv99":10,"vpo101":10}
-    eft_root = os.path.join(root,"src/main/resources/data/eft")
-    if os.path.isdir(eft_root): shutil.rmtree(eft_root)
     for fam,extra in fam_extra.items():
         cap = fam_cap.get(fam,30)
         custom(f"magazine_{fam}","tarkovtacz:magazine",1,
@@ -319,13 +320,6 @@ def main():
                [("forge:ingots/iron",2),("forge:ingots/copper",1),(extra,1)])
     custom("blank_magazine","tarkovtacz:blank_magazine",2,"{}",
            [("forge:ingots/iron",7)])
-    # kits convert at most one workbench batch (productionCount of the tier),
-    # so their cost must be in line with producing that batch directly
-    for kit,mats in [("ammo_kit_ap",[("minecraft:paper",1),("forge:ingots/iron",2)]),
-                     ("ammo_kit_hp",[("minecraft:paper",1),("minecraft:clay_ball",2),("forge:ingots/copper",2)]),
-                     ("ammo_kit_tracer",[("minecraft:paper",1),("minecraft:glowstone_dust",2),("forge:ingots/copper",2)]),
-                     ("ammo_kit_subsonic",[("minecraft:paper",1),("minecraft:feather",2),("forge:ingots/copper",2)])]:
-        custom(kit,f"tarkovtacz:{kit}",1,"{}",mats)
     custom("cleaning_kit","tarkovtacz:cleaning_kit",2,"{}",
            [("minecraft:paper",1),("minecraft:iron_nugget",1),("minecraft:glass_bottle",1)])
     # Tarkov gunpack (eft) workbench: recipes under the eft namespace pass its

@@ -67,6 +67,10 @@ public final class GunState {
         for (int i = 0; i < Math.min(list.size(), MAX_QUEUE); i++) out.add(Round.decode(list.getString(i)));
         return out;
     }
+    /** Loaded-round count without decoding the queue (renderer path). */
+    public static int queueSize(ItemStack gun) {
+        return Math.min(peek(gun).getList("queue", Tag.TAG_STRING).size(), MAX_QUEUE);
+    }
     /** Decode only the head round (HUD path: no full queue decode per frame). */
     public static Round headRound(ItemStack gun) {
         ListTag list = peek(gun).getList("queue", Tag.TAG_STRING);

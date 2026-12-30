@@ -287,11 +287,6 @@ public final class AmmoTypes {
     public static Cost costFor(AmmoDef def) {
         return costFor(baseCostFor(def.caliber()), def.costTier());
     }
-    /** Rounds one conversion kit may convert: one workbench batch of that type. */
-    public static int kitConvertLimit(AmmoDef def) {
-        return costFor(def).count();
-    }
-
     // ---------- glow color parsing ----------
     /**
      * Parse a glow color: "#FF3B30" / "FF3B30" hex string, or [r,g,b] array

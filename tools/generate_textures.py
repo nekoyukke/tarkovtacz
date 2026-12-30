@@ -38,76 +38,7 @@ MAG_GRID = [
     "................",
 ]
 
-# Shared cartridge case for the four ammo kits; only the bullet tip (and
-# its colour) differs between them.
-CASE_ROWS = [
-    ".....KKKKKK.....",
-    ".....KLBBDK.....",
-    ".....KLBBDK.....",
-    ".....KLBBDK.....",
-    ".....KDDDDK.....",
-    ".....KLBBDK.....",
-    ".....KLBBDK.....",
-    "....KLLBBDDK....",
-    "....KRRPPRRK....",
-    "....KKKKKKKK....",
-]
-
-BRASS = {
-    "K": "#2b2118", "B": "#c9973f", "L": "#e8c268", "D": "#9a7028",
-    "R": "#8a6224", "P": "#c9ccd0",
-}
-
 SPRITES = {
-    # --- ammo kits: one big cartridge, tip shape + colour per type ---
-    # AP: sharp point, red tip.
-    "ammo_kit_ap": (
-        dict(BRASS, T="#c63a2e", t="#e86a52", d="#8f241c"),
-        [
-            ".......K........",
-            "......KTTK......",
-            "......KtTK......",
-            "......KtTK......",
-            ".....KtTTdK.....",
-            ".....KtTTdK.....",
-        ] + CASE_ROWS,
-    ),
-    # Hollow point: flat tip with a dark cavity, orange.
-    "ammo_kit_hp": (
-        dict(BRASS, T="#e07b24", t="#f5a54a", d="#a85414", H="#331f10"),
-        [
-            ".....KKKKKK.....",
-            ".....KtHHdK.....",
-            ".....KtHHdK.....",
-            ".....KtHHdK.....",
-            ".....KtTTdK.....",
-            ".....KtTTdK.....",
-        ] + CASE_ROWS,
-    ),
-    # Subsonic: heavy blunt dome, blue.
-    "ammo_kit_subsonic": (
-        dict(BRASS, T="#3a6fc4", t="#6fa0e0", d="#274e8f"),
-        [
-            "......KKKK......",
-            ".....KtTTTK.....",
-            ".....KtTTdK.....",
-            ".....KtTTdK.....",
-            ".....KtTTdK.....",
-            ".....KtTTdK.....",
-        ] + CASE_ROWS,
-    ),
-    # Tracer: sharp yellow tip with glow sparkles around it.
-    "ammo_kit_tracer": (
-        dict(BRASS, T="#f2c418", t="#ffe066", d="#c79a0a", S="#fff3b0"),
-        [
-            ".......K.....S..",
-            "..S...KTTK......",
-            "......KtTK......",
-            "......KtTK...S..",
-            ".....KtTTdK.....",
-            ".S..KtTTdK......",
-        ] + CASE_ROWS,
-    ),
     # --- gear ---
     "backpack": (
         {
