@@ -70,6 +70,7 @@
  "msg.tarkovtacz.splint_used": "%sの骨折を治した",
  "msg.tarkovtacz.painkiller_used": "鎮痛剤服用: %s秒",
  "msg.tarkovtacz.medkit_used": "%sを%s回復",
+ "msg.tarkovtacz.painkiller_active": "鎮痛剤がまだ効いている",
  "msg.tarkovtacz.no_bleeding": "出血していない",
  "msg.tarkovtacz.no_fracture": "骨折していない",
  "msg.tarkovtacz.nothing_to_heal": "回復できる傷が無い",

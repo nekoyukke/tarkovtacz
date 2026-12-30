@@ -124,7 +124,47 @@ public final class BodyHealth {
                 spread += removed;
             }
         }
+        for (Part limb : Part.values())
+            if (limb.isLimb() && isBlackedOut(limb)) fractured[limb.ordinal()] = true;
         return new DamageResult(part, applied, spread, isLethal());
+    }
+
+    /**
+     * Whole-body damage (environment: fire, drowning, starvation, poison):
+     * distributed over all parts by max HP instead of concentrating on the
+     * thorax. vitalFloor > 0 keeps head/thorax at or above it, for damage
+     * sources that cannot kill in vanilla (poison, starvation above hard,
+     * or any hit the player's vanilla HP survives).
+     */
+    public DamageResult applyDamageSpread(float amount, float vitalFloor) {
+        float amt = sanitizeAmount(amount);
+        if (amt <= 0) return new DamageResult(null, 0, 0, isLethal());
+        float totalMax = maxTotalHp();
+        float applied = 0;
+        for (Part part : Part.values()) {
+            float share = amt * (part.maxHp / totalMax);
+            float floor = part.isVital() ? Math.max(0, vitalFloor) : 0;
+            float removed = Math.max(0, Math.min(share, hp[part.ordinal()] - floor));
+            hp[part.ordinal()] -= removed;
+            applied += removed;
+            if (part.isLimb() && isBlackedOut(part)) fractured[part.ordinal()] = true;
+        }
+        return new DamageResult(null, applied, 0, isLethal());
+    }
+
+    /** Damage left after absorption hearts soak their share (C8). Pure. */
+    public static float effectiveAfterAbsorption(float amount, float absorption) {
+        if (Float.isNaN(amount) || amount <= 0) return 0;
+        float soak = Float.isNaN(absorption) ? 0 : Math.max(0, absorption);
+        return Math.max(0, amount - soak);
+    }
+
+    /** Totem / config-disable rescue: vital parts back to at least 1 HP. */
+    public boolean restoreVitalFloor() {
+        boolean changed = false;
+        for (Part part : Part.values())
+            if (part.isVital() && hp[part.ordinal()] < 1f) { hp[part.ordinal()] = 1f; changed = true; }
+        return changed;
     }
 
     /**
@@ -157,17 +197,31 @@ public final class BodyHealth {
         return healed;
     }
 
-    /** Heal the most-damaged healable part (largest missing HP; ties keep enum order). */
+    /**
+     * Heal the most-damaged healable part first; overflow continues into
+     * the next most-damaged parts instead of vanishing (vanilla regen /
+     * medkit). HealResult.part is the first part healed.
+     */
     public HealResult healMostDamaged(float amount) {
-        Part best = null;
-        float bestMissing = 0;
-        for (Part p : Part.values()) {
-            if (isBlackedOut(p)) continue;
-            float missing = p.maxHp - hp[p.ordinal()];
-            if (missing > bestMissing) { bestMissing = missing; best = p; }
+        float remaining = sanitizeAmount(amount);
+        Part first = null;
+        float total = 0;
+        while (remaining > 0) {
+            Part best = null;
+            float bestMissing = 0;
+            for (Part p : Part.values()) {
+                if (isBlackedOut(p)) continue;
+                float missing = p.maxHp - hp[p.ordinal()];
+                if (missing > bestMissing) { bestMissing = missing; best = p; }
+            }
+            if (best == null) break;
+            float healed = heal(best, remaining);
+            if (healed <= 0) break;
+            if (first == null) first = best;
+            total += healed;
+            remaining -= healed;
         }
-        if (best == null) return new HealResult(null, 0);
-        return new HealResult(best, heal(best, amount));
+        return new HealResult(first, total);
     }
 
     /** True when some part is damaged but still healable (medkit usability). */
@@ -198,8 +252,15 @@ public final class BodyHealth {
 
     public void setBleeding(Part part, boolean v) { if (part != null) bleeding[part.ordinal()] = v; }
 
+    /** A splint can treat this fracture (blacked-out limbs cannot). */
+    public boolean hasSplintableFracture() {
+        for (Part p : Part.values())
+            if (isFractured(p) && !isBlackedOut(p)) return true;
+        return false;
+    }
+
     public boolean healFracture(Part part) {
-        if (part == null || !isFractured(part)) return false;
+        if (part == null || !isFractured(part) || isBlackedOut(part)) return false;
         fractured[part.ordinal()] = false;
         return true;
     }
@@ -210,10 +271,10 @@ public final class BodyHealth {
         return n;
     }
 
-    /** Fractured part a splint should treat first: legs before arms. */
+    /** Splintable fractured part first: legs before arms, blacked skipped. */
     public Part firstFracturedPart() {
         Part[] order = {Part.LEG_L, Part.LEG_R, Part.ARM_L, Part.ARM_R};
-        for (Part p : order) if (isFractured(p)) return p;
+        for (Part p : order) if (isFractured(p) && !isBlackedOut(p)) return p;
         return null;
     }
 
@@ -292,6 +353,19 @@ public final class BodyHealth {
         if (kind == null) kind = DamageKind.OTHER;
         if (kind == DamageKind.FALL)
             return rng != null && rng.nextBoolean() ? Part.LEG_R : Part.LEG_L;
+        if (kind == DamageKind.MELEE) {
+            // Attacker eye height / victim height is ~0.9 for same-size
+            // fighters, which put nearly every melee hit in the head band.
+            // Melee uses a weighted roll instead of height.
+            double roll = rng == null ? 0.5 : rng.nextDouble();
+            if (roll < 0.10) return Part.HEAD;
+            if (roll < 0.40) return Part.THORAX;
+            if (roll < 0.60) return Part.STOMACH;
+            if (roll < 0.75) return Part.ARM_L;
+            if (roll < 0.90) return Part.ARM_R;
+            if (roll < 0.95) return Part.LEG_L;
+            return Part.LEG_R;
+        }
         if (kind == DamageKind.EXPLOSION) {
             double roll = rng == null ? 0.5 : rng.nextDouble();
             if (roll < 0.08) return Part.HEAD;
@@ -303,12 +377,10 @@ public final class BodyHealth {
             return Part.LEG_R;
         }
         double h = Double.isNaN(relHeight) ? 0.6 : Math.max(0, Math.min(1, relHeight));
-        double headAt = kind == DamageKind.MELEE ? 0.85 : 0.88;
-        if (h >= headAt) return Part.HEAD;
+        if (h >= 0.88) return Part.HEAD;
         if (h >= 0.42) {
             Part torso = h >= 0.60 ? Part.THORAX : Part.STOMACH;
-            double armChance = kind == DamageKind.GUNSHOT ? 0.25
-                : kind == DamageKind.MELEE ? 0.40 : 0;
+            double armChance = kind == DamageKind.GUNSHOT ? 0.25 : 0;
             if (rng != null && armChance > 0 && rng.nextDouble() < armChance)
                 return rng.nextBoolean() ? Part.ARM_R : Part.ARM_L;
             return torso;

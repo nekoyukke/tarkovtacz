@@ -10,7 +10,7 @@ import net.minecraftforge.network.*;
 import net.minecraftforge.network.simple.SimpleChannel;
 
 public final class Net {
-    private static final String VERSION = "4";
+    private static final String VERSION = "5";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
         new ResourceLocation(TarkovTacz.MODID, "main"), () -> VERSION, VERSION::equals, VERSION::equals);
     private Net() {}
@@ -40,13 +40,24 @@ public final class Net {
         if (p == null || !p.isAlive() || p.isSpectator()) return false;
         return !requireNoScreen || p.containerMenu == p.inventoryMenu;
     }
+    // Click-packet rate limit (grid/chest sanitize+repack per click):
+    // at most one click per 2 ticks per player.
+    private static final java.util.Map<java.util.UUID, Long> LAST_CLICK = new java.util.concurrent.ConcurrentHashMap<>();
+    static boolean clickAllowed(ServerPlayer p) {
+        long now = p.level().getGameTime();
+        Long last = LAST_CLICK.get(p.getUUID());
+        if (last != null && now - last < 2) return false;
+        LAST_CLICK.put(p.getUUID(), now);
+        return true;
+    }
+    public static void clearPlayer(java.util.UUID uuid) { LAST_CLICK.remove(uuid); }
     public record GridClick(int x, int y, boolean rotated, boolean shift) {
         void encode(FriendlyByteBuf b) { b.writeVarInt(x); b.writeVarInt(y); b.writeBoolean(rotated); b.writeBoolean(shift); }
         static GridClick decode(FriendlyByteBuf b) { return new GridClick(b.readVarInt(), b.readVarInt(), b.readBoolean(), b.readBoolean()); }
         static void handle(GridClick m, java.util.function.Supplier<NetworkEvent.Context> ctx) {
             ctx.get().enqueueWork(() -> {
                 ServerPlayer p = ctx.get().getSender();
-                if (validSender(p, false) && p.containerMenu instanceof GridMenu menu)
+                if (validSender(p, false) && clickAllowed(p) && p.containerMenu instanceof GridMenu menu)
                     menu.handleGridClick(null, m.x(), m.y(), m.rotated(), m.shift());
             });
             ctx.get().setPacketHandled(true);
@@ -92,7 +103,7 @@ public final class Net {
         static void handle(ChestClick m, java.util.function.Supplier<NetworkEvent.Context> ctx) {
             ctx.get().enqueueWork(() -> {
                 ServerPlayer p = ctx.get().getSender();
-                if (validSender(p, false) && p.containerMenu instanceof ChestGridMenu menu)
+                if (validSender(p, false) && clickAllowed(p) && p.containerMenu instanceof ChestGridMenu menu)
                     menu.handleChestClick(m.x(), m.y(), m.shift());
             });
             ctx.get().setPacketHandled(true);
@@ -105,25 +116,52 @@ public final class Net {
         static void handle(EquipAction m, java.util.function.Supplier<NetworkEvent.Context> ctx) {
             ctx.get().enqueueWork(() -> {
                 ServerPlayer p = ctx.get().getSender();
+                if (m.action() < 0 || m.action() > 3) return; // out-of-range must not become a valid action
                 if (validSender(p, true)) com.nekoyukke.tarkovtacz.Events.handleEquipAction(p, m.action());
             });
             ctx.get().setPacketHandled(true);
         }
     }
-    // Client-side status (weight + body), filled by StatusSync on the client.
+    // Client-side status (weight + body + worn containers + config values
+    // the HUD/tooltips/reload-key detection need), filled by StatusSync.
     public static volatile float clientWeightKg = -1;
     public static volatile float[] clientBodyHp = null;
     public static volatile int clientBleedMask = 0, clientFractureMask = 0, clientPainkillerTicks = 0;
-    public record StatusSync(float weightKg, float[] hp, int bleedMask, int fractureMask, int painkillerTicks) {
+    public static volatile float clientWeightSoftKg = 25f, clientWeightHardKg = 60f;
+    public static volatile float clientMedkitHeal = -1f;
+    public static volatile int clientMedkitMaxCharges = -1, clientPainkillerDurationTicks = -1;
+    public static volatile net.minecraft.world.item.ItemStack clientEquippedRig =
+        net.minecraft.world.item.ItemStack.EMPTY;
+    public static volatile net.minecraft.world.item.ItemStack clientEquippedBackpack =
+        net.minecraft.world.item.ItemStack.EMPTY;
+    public record StatusSync(float weightKg, float[] hp, int bleedMask, int fractureMask, int painkillerTicks,
+                             float softKg, float hardKg, float medkitHeal, int medkitMaxCharges,
+                             int painkillerDurationTicks,
+                             boolean rigChanged, net.minecraft.world.item.ItemStack rig,
+                             boolean backpackChanged, net.minecraft.world.item.ItemStack backpack) {
         void encode(FriendlyByteBuf b) {
             b.writeFloat(weightKg);
             for (int i = 0; i < 7; i++) b.writeFloat(hp != null && i < hp.length ? hp[i] : 0);
             b.writeVarInt(bleedMask); b.writeVarInt(fractureMask); b.writeVarInt(painkillerTicks);
+            b.writeFloat(softKg); b.writeFloat(hardKg); b.writeFloat(medkitHeal);
+            b.writeVarInt(medkitMaxCharges); b.writeVarInt(painkillerDurationTicks);
+            b.writeBoolean(rigChanged);
+            b.writeItem(rig == null ? net.minecraft.world.item.ItemStack.EMPTY : rig);
+            b.writeBoolean(backpackChanged);
+            b.writeItem(backpack == null ? net.minecraft.world.item.ItemStack.EMPTY : backpack);
         }
         static StatusSync decode(FriendlyByteBuf b) {
             float w = b.readFloat(); float[] hp = new float[7];
             for (int i = 0; i < 7; i++) hp[i] = b.readFloat();
-            return new StatusSync(w, hp, b.readVarInt(), b.readVarInt(), b.readVarInt());
+            int bleed = b.readVarInt(), fracture = b.readVarInt(), pain = b.readVarInt();
+            float soft = b.readFloat(), hard = b.readFloat(), heal = b.readFloat();
+            int charges = b.readVarInt(), duration = b.readVarInt();
+            boolean rigChanged = b.readBoolean();
+            var rig = b.readItem();
+            boolean backpackChanged = b.readBoolean();
+            var backpack = b.readItem();
+            return new StatusSync(w, hp, bleed, fracture, pain, soft, hard, heal, charges, duration,
+                rigChanged, rig, backpackChanged, backpack);
         }
         static void handle(StatusSync m, java.util.function.Supplier<NetworkEvent.Context> ctx) {
             ctx.get().enqueueWork(() -> {
@@ -131,6 +169,11 @@ public final class Net {
                     clientWeightKg = m.weightKg(); clientBodyHp = m.hp();
                     clientBleedMask = m.bleedMask(); clientFractureMask = m.fractureMask();
                     clientPainkillerTicks = m.painkillerTicks();
+                    clientWeightSoftKg = m.softKg(); clientWeightHardKg = m.hardKg();
+                    clientMedkitHeal = m.medkitHeal(); clientMedkitMaxCharges = m.medkitMaxCharges();
+                    clientPainkillerDurationTicks = m.painkillerDurationTicks();
+                    if (m.rigChanged()) clientEquippedRig = m.rig();
+                    if (m.backpackChanged()) clientEquippedBackpack = m.backpack();
                 }
             });
             ctx.get().setPacketHandled(true);

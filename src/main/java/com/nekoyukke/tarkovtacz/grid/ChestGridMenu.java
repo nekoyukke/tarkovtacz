@@ -33,7 +33,7 @@ import java.util.function.Supplier;
 public class ChestGridMenu extends AbstractContainerMenu {
     public static final int CELL = GridMenu.CELL, GRID_X = 8, GRID_Y = 18;
     public static final int STRIP_ROWS = 2, STRIP_LABEL_H = 12;
-    public static final int MAX_ROWS = 10, MIN_ROWS = 3;
+    public static final int MAX_ROWS = 6, MIN_ROWS = 3; // taller grids overflow the screen; excess goes to the paged strip
     /** TODO(parent): set once at registration, e.g.
      *  ChestGridMenu.menuTypeSupplier = CHEST_MENU::get; (evaluated per menu,
      *  after registries freeze). Null only so this file compiles pre-wiring;
@@ -46,8 +46,13 @@ public class ChestGridMenu extends AbstractContainerMenu {
     private final Container container;
     private final Player player;
     private final boolean[] revealed;
+    /** Item fingerprint (id + count + tag hash) each revealed flag was
+     *  earned against. Contents swapped underneath (hopper, another
+     *  player) un-reveal the slot instead of inheriting searched state. */
+    private final String[] fingerprints;
     private int searchTicks;
     private int searchProgressPermille;
+    private int stripPage;
 
     /** One derived placement. rect == null means overflow (strip). */
     public record Placement(int slot, GridMath.Rect rect, boolean rotated) {}
@@ -68,10 +73,11 @@ public class ChestGridMenu extends AbstractContainerMenu {
         this.container = container;
         this.pos = pos;
         this.player = inv.player;
-        this.cols = clamp(cols, 1, 32);
+        this.cols = clamp(cols, 1, 16);
         this.rows = rows <= 0 ? computeRows(container, this.cols) : clamp(rows, 1, 16);
         this.containerSize = container.getContainerSize();
         this.revealed = new boolean[containerSize];
+        this.fingerprints = new String[containerSize];
         // Container slots offscreen: contents still sync to the client (the
         // screen renders revealed ones from here), but no vanilla click can
         // target them; all interaction goes through handleChestClick.
@@ -87,6 +93,10 @@ public class ChestGridMenu extends AbstractContainerMenu {
         addDataSlot(new DataSlot() {
             @Override public int get() { return searchProgressPermille; }
             @Override public void set(int v) { searchProgressPermille = v; }
+        });
+        addDataSlot(new DataSlot() {
+            @Override public int get() { return stripPage; }
+            @Override public void set(int v) { stripPage = v; }
         });
         for (int i = 0; i < containerSize; i++) {
             final int slot = i;
@@ -121,6 +131,25 @@ public class ChestGridMenu extends AbstractContainerMenu {
             return getContainerSlot() < revealed.length && revealed[getContainerSlot()];
         }
         @Override public boolean mayPlace(ItemStack s) { return false; }
+        /**
+         * Slot sync must not leak unsearched contents: the server syncs a
+         * dummy stack carrying only the footprint (ItemSizes reads it), so
+         * a modified client cannot see what has not been searched yet.
+         * Server code reads the container directly, never this getter,
+         * except quickMove on revealed slots (real stack returned then).
+         */
+        @Override public ItemStack getItem() {
+            ItemStack real = super.getItem();
+            int slot = getContainerSlot();
+            if (player.level().isClientSide || real.isEmpty()
+                    || (slot < revealed.length && revealed[slot])) return real;
+            int[] size = ItemSizes.sizeOf(real);
+            ItemStack dummy = new ItemStack(net.minecraft.world.item.Items.BARRIER);
+            var tag = dummy.getOrCreateTag();
+            tag.putInt("tarkovtacz_dummy_w", Math.min(size[0], cols));
+            tag.putInt("tarkovtacz_dummy_h", Math.min(size[1], MAX_ROWS));
+            return dummy;
+        }
     }
 
     @Override public boolean stillValid(Player p) {
@@ -134,7 +163,13 @@ public class ChestGridMenu extends AbstractContainerMenu {
 
     @Override public void removed(Player p) {
         super.removed(p); // carried -> back to inventory (or dropped if dead/disconnected)
-        if (!p.level().isClientSide) container.stopOpen(p);
+        if (!p.level().isClientSide) {
+            container.stopOpen(p);
+            // Persist search state on close, not only on the 20-tick cycle:
+            // closing right after a reveal must not lose it.
+            if (p instanceof net.minecraft.server.level.ServerPlayer sp)
+                com.nekoyukke.tarkovtacz.Events.saveSearchState(sp, this);
+        }
     }
 
     /** Vanilla clicks must never touch container slots (SWAP/THROW/PICKUP on
@@ -247,6 +282,58 @@ public class ChestGridMenu extends AbstractContainerMenu {
         return computeRowsPure(ws, hs, present, cols, maxRows, MIN_ROWS);
     }
 
+    // ---------- fingerprints ----------
+    /** Identity a revealed flag is bound to: item id + count + tag hash. */
+    public static String fingerprintOf(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return null;
+        var id = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem());
+        int tagHash = stack.hasTag() ? stack.getTag().toString().hashCode() : 0;
+        return id + "x" + stack.getCount() + "#" + tagHash;
+    }
+    /**
+     * Reconcile revealed flags with current contents (server, every tick
+     * and before clicks): empty slots lose their flag, swapped contents
+     * un-reveal. Returns true when anything changed.
+     */
+    public boolean validateContents() {
+        if (player.level().isClientSide) return false;
+        boolean changed = false;
+        for (int i = 0; i < containerSize; i++) {
+            ItemStack stack = container.getItem(i);
+            if (stack.isEmpty()) {
+                if (revealed[i] || fingerprints[i] != null) {
+                    revealed[i] = false; fingerprints[i] = null; changed = true;
+                }
+            } else if (revealed[i]) {
+                String fp = fingerprintOf(stack);
+                if (fingerprints[i] == null) { fingerprints[i] = fp; }
+                else if (!fingerprints[i].equals(fp)) {
+                    revealed[i] = false; fingerprints[i] = null; changed = true;
+                }
+            }
+        }
+        return changed;
+    }
+    private void markRevealed(int slot) {
+        revealed[slot] = true;
+        fingerprints[slot] = fingerprintOf(container.getItem(slot));
+    }
+    public String[] getFingerprints() { return fingerprints.clone(); }
+    public int stripPage() { return stripPage; }
+    public int stripCapacity() { return cols * STRIP_ROWS; }
+    public int overflowCount() {
+        int n = 0;
+        for (Placement pl : placements()) if (pl.rect() == null) n++;
+        return n;
+    }
+    public int stripPages() {
+        return Math.max(1, (overflowCount() + stripCapacity() - 1) / stripCapacity());
+    }
+    /** Page the overflow strip; x<0 clicks from the screen land here. */
+    public void turnStripPage(int delta) {
+        stripPage = clamp(stripPage + delta, 0, stripPages() - 1);
+    }
+
     // ---------- search state ----------
     public boolean isRevealed(int slot) {
         return slot >= 0 && slot < revealed.length && revealed[slot];
@@ -265,16 +352,24 @@ public class ChestGridMenu extends AbstractContainerMenu {
      *  menu opens, so the initial DataSlot sync carries it. Indices are
      *  container slot indices; contents changed since saving may make a
      *  restored flag point at a different item (accepted, see report). */
-    public void setRevealedSlots(boolean[] state) {
+    public void setRevealedSlots(boolean[] state) { setRevealedSlots(state, null); }
+    /** Restore with fingerprints: flags whose item changed since saving
+     *  are dropped by validateContents on the first tick/click. Legacy
+     *  saves without fingerprints restore nothing (search restarts). */
+    public void setRevealedSlots(boolean[] state, String[] prints) {
         if (state == null) return;
+        if (prints == null) { searchTicks = 0; return; }
         System.arraycopy(state, 0, revealed, 0, Math.min(state.length, revealed.length));
+        System.arraycopy(prints, 0, fingerprints, 0, Math.min(prints.length, fingerprints.length));
+        validateContents();
         searchTicks = 0;
         searchProgressPermille = isFullySearched() ? 1000 : 0;
     }
     /** Reveal the next unsearched item immediately. @return slot or -1. */
     public int revealNext() {
+        validateContents();
         int next = nextUnrevealed(revealed, present());
-        if (next >= 0) revealed[next] = true;
+        if (next >= 0) markRevealed(next);
         return next;
     }
     /**
@@ -285,17 +380,19 @@ public class ChestGridMenu extends AbstractContainerMenu {
      */
     public boolean advanceSearch(int ticksPerItem) {
         if (player.level().isClientSide) return false;
+        validateContents();
         int next = nextUnrevealed(revealed, present());
         if (next < 0) { searchTicks = 0; searchProgressPermille = 1000; return false; }
         if (ticksPerItem <= 0) {
-            for (int i = 0; i < revealed.length; i++) revealed[i] = true;
+            for (int i = 0; i < revealed.length; i++)
+                if (!container.getItem(i).isEmpty()) markRevealed(i);
             searchTicks = 0; searchProgressPermille = 1000;
             return true;
         }
         searchProgressPermille = clamp(searchTicks * 1000 / ticksPerItem, 0, 999);
         if (++searchTicks < ticksPerItem) return false;
         searchTicks = 0;
-        revealed[next] = true;
+        markRevealed(next);
         searchProgressPermille = isFullySearched() ? 1000 : 0;
         return true;
     }
@@ -315,6 +412,8 @@ public class ChestGridMenu extends AbstractContainerMenu {
     public void handleChestClick(int cellX, int cellY, boolean shift) {
         if (player.level().isClientSide || !player.isAlive() || player.isSpectator()) return;
         if (!stillValid(player)) return;
+        validateContents();
+        if (cellX == -1 || cellX == -2) { turnStripPage(cellX == -1 ? -1 : 1); return; }
         if (cellX < 0 || cellX >= cols || cellY < 0 || cellY >= rows + STRIP_ROWS) return;
         int hit = hitSlot(cellX, cellY);
         ItemStack carried = getCarried();
@@ -336,6 +435,7 @@ public class ChestGridMenu extends AbstractContainerMenu {
                     target.grow(add);
                     carried.shrink(add);
                     if (carried.isEmpty()) setCarried(ItemStack.EMPTY);
+                    markRevealed(hit); // count changed: refresh fingerprint
                     container.setChanged();
                 }
             } else if (container.canPlaceItem(hit, carried)) {
@@ -344,6 +444,7 @@ public class ChestGridMenu extends AbstractContainerMenu {
                 ItemStack old = container.getItem(hit);
                 container.setItem(hit, carried);
                 setCarried(old);
+                markRevealed(hit);
                 container.setChanged();
             }
             return;
@@ -360,7 +461,7 @@ public class ChestGridMenu extends AbstractContainerMenu {
                 if (p.rect() != null && p.rect().contains(cellX, cellY)) return p.slot();
             return -1;
         }
-        int ordinal = (cellY - rows) * cols + cellX;
+        int ordinal = stripPage * stripCapacity() + (cellY - rows) * cols + cellX;
         int seen = 0;
         for (Placement p : placements) {
             if (p.rect() != null) continue;
@@ -383,7 +484,7 @@ public class ChestGridMenu extends AbstractContainerMenu {
         for (int i = 0; i < containerSize; i++) {
             if (!container.getItem(i).isEmpty() || !container.canPlaceItem(i, carried)) continue;
             container.setItem(i, carried);
-            revealed[i] = true;
+            markRevealed(i);
             setCarried(ItemStack.EMPTY);
             container.setChanged();
             return true;
@@ -403,6 +504,7 @@ public class ChestGridMenu extends AbstractContainerMenu {
      */
     @Override public ItemStack quickMoveStack(Player p, int index) {
         if (p.level().isClientSide) return ItemStack.EMPTY; // server moves, client syncs
+        validateContents();
         if (index < 0 || index >= slots.size()) return ItemStack.EMPTY;
         Slot slot = slots.get(index);
         if (slot == null || !slot.hasItem()) return ItemStack.EMPTY;
@@ -423,7 +525,7 @@ public class ChestGridMenu extends AbstractContainerMenu {
                     || !container.canPlaceItem(i, stack)) continue;
             int cap = Math.min(target.getMaxStackSize(), container.getMaxStackSize());
             int add = Math.min(remaining, cap - target.getCount());
-            if (add > 0) { target.grow(add); remaining -= add; }
+            if (add > 0) { target.grow(add); remaining -= add; markRevealed(i); }
         }
         if (remaining > 0) {
             for (int i = 0; i < containerSize; i++) {
@@ -431,7 +533,7 @@ public class ChestGridMenu extends AbstractContainerMenu {
                 ItemStack put = stack.copy();
                 put.setCount(remaining);
                 container.setItem(i, put);
-                revealed[i] = true;
+                markRevealed(i);
                 remaining = 0;
                 break;
             }

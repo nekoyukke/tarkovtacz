@@ -318,8 +318,12 @@ public final class Events {
             msg(player, "msg.tarkovtacz.mag_over_capacity", prof.capFor(prof.family)); return;
         }
         boolean willReturnOld = !GunState.magFamilyInGun(gun).isEmpty() || currentMagRounds(gun) > 0;
+        // Judge return space by the OLD magazine's real family/capacity
+        // (its footprint), not the incoming magazine's.
+        String oldFamPre = GunState.magFamilyInGun(gun).isEmpty() ? prof.family : GunState.magFamilyInGun(gun);
+        int oldCapPre = Math.max(1, Math.min(GunState.magCapacityInGun(gun), prof.capFor(oldFamPre)));
         boolean spaceAfterExtract = MagSearch.hasReturnSpace(player,
-            TarkovTacz.makeMagazine(prof.family, Math.max(1, GunState.magCapacity(candidate))),
+            TarkovTacz.makeMagazine(oldFamPre, oldCapPre),
             MagSearch.Scope.fromConfig(), candRef);
         if (willReturnOld && !task.fast() && !Config.DROP_OLD_MAG_IF_FULL.get() && !spaceAfterExtract) {
             msg(player, "msg.tarkovtacz.no_space_old_mag"); return; // abort: nothing moved
@@ -381,6 +385,7 @@ public final class Events {
         player.level().playSound(null, player.blockPosition(), SoundEvents.CROSSBOW_LOADING_END, SoundSource.PLAYERS, 0.7f, 0.9f);
         msg(player, "msg.tarkovtacz.mag_swapped", newMagQueue.size());
         player.getInventory().setChanged();
+        syncStatus(player); // worn-container contents changed: client reload detection must see it
     }
 
     // ---------- firing / jam ----------
@@ -614,10 +619,16 @@ public final class Events {
         processMagCheck(player, now);
         processWeightAndBody(player, now);
         if (player.containerMenu instanceof ChestGridMenu chestMenu) {
-            if (chestMenu.advanceSearch(Config.CHEST_SEARCH_TICKS.get()))
-                player.level().playSound(null, player.blockPosition(), SoundEvents.ITEM_PICKUP, SoundSource.PLAYERS, 0.3f, 1.2f);
+            chestMenu.validateContents();
+            if (!player.isSpectator()) {
+                // Creative reveals instantly; survival searches over time.
+                int ticks = player.getAbilities().instabuild ? 0 : Config.CHEST_SEARCH_TICKS.get();
+                if (chestMenu.advanceSearch(ticks))
+                    player.level().playSound(null, player.blockPosition(), SoundEvents.ITEM_PICKUP, SoundSource.PLAYERS, 0.3f, 1.2f);
+            }
             if (now % 20 == 0) saveSearchState(player, chestMenu);
         }
+        processPendingLethal(player, now);
         MagTask mag = MAG_TASKS.get(player.getUUID());
         if (mag != null) {
             if (player.getMainHandItem() != mag.gun() || player.isDeadOrDying()) {
@@ -733,6 +744,9 @@ public final class Events {
         LAST_FIRED.remove(uuid); CHECK_TASKS.remove(uuid); PENDING_STARTER.remove(uuid);
         SHOT_COUNTER.remove(uuid);
         LAST_MAG_PACKET.remove(uuid);
+        LAST_WEIGHT.remove(uuid); LAST_HEALTH.remove(uuid); LAST_MAX_HEALTH.remove(uuid);
+        LAST_STATUS_FLAGS.remove(uuid); PENDING_LETHAL.remove(uuid); LAST_EQUIP_SNAPSHOT.remove(uuid);
+        com.nekoyukke.tarkovtacz.net.Net.clearPlayer(uuid);
     }
     @SubscribeEvent
     public static void onClone(PlayerEvent.Clone e) {
@@ -747,6 +761,7 @@ public final class Events {
             BodyHealth body = BodyHealth.load(e.getOriginal());
             BodyHealth.save(e.getEntity(), body);
         }
+        if (e.getEntity() instanceof ServerPlayer cloneSp) syncStatus(cloneSp);
         if (!e.isWasDeath()) return;
         var data = persistentData(e.getOriginal());
         if (!data.contains(POUCH_STASH_KEY)) return;
@@ -1060,7 +1075,13 @@ public final class Events {
         java.util.UUID.fromString("7a3c1e20-1400-4000-8000-000000000001");
     private static final Map<UUID, Float> LAST_WEIGHT = new ConcurrentHashMap<>();
     private static final Map<UUID, Float> LAST_HEALTH = new ConcurrentHashMap<>();
+    private static final Map<UUID, Float> LAST_MAX_HEALTH = new ConcurrentHashMap<>();
+    private static final Map<UUID, Integer> LAST_STATUS_FLAGS = new ConcurrentHashMap<>();
+    private record PendingLethal(net.minecraft.world.damagesource.DamageSource source, long dueTick) {}
+    private static final Map<UUID, PendingLethal> PENDING_LETHAL = new ConcurrentHashMap<>();
+    private static final Map<UUID, String[]> LAST_EQUIP_SNAPSHOT = new ConcurrentHashMap<>();
     private static boolean bleedGuard = false;
+    private static boolean limbKillGuard = false;
 
     static void applyMedicalConfig() {
         MedicalItems.painkillerDurationTicks = Config.PAINKILLER_TICKS.get();
@@ -1083,65 +1104,114 @@ public final class Events {
         if (!Config.ENABLE_LIMB_DAMAGE.get()) return 1.0;
         return BodyHealth.load(player).aimSwayMultiplier();
     }
-    public static void syncStatus(ServerPlayer player) {
+    public static void syncStatus(ServerPlayer player) { syncStatus(player, null); }
+    /** @param knownKg precomputed total weight (avoids a second full scan). */
+    public static void syncStatus(ServerPlayer player, Double knownKg) {
+        boolean limbEnabled = Config.ENABLE_LIMB_DAMAGE.get();
         BodyHealth body = BodyHealth.load(player);
         float[] hp = new float[BodyHealth.Part.values().length];
         int bleed = 0, fracture = 0;
         for (BodyHealth.Part part : BodyHealth.Part.values()) {
-            hp[part.ordinal()] = (float) body.hp(part);
-            if (body.isBleeding(part)) bleed |= 1 << part.ordinal();
-            if (body.isFractured(part)) fracture |= 1 << part.ordinal();
+            hp[part.ordinal()] = limbEnabled ? (float) body.hp(part) : -1f; // -1: HUD hidden
+            if (limbEnabled && body.isBleeding(part)) bleed |= 1 << part.ordinal();
+            if (limbEnabled && body.isFractured(part)) fracture |= 1 << part.ordinal();
         }
-        float kg = Config.ENABLE_WEIGHT.get() && !player.getAbilities().instabuild
-            ? (float) totalWeightKg(player) : -1f;
+        float kg = Config.ENABLE_WEIGHT.get() && !player.getAbilities().instabuild && !player.isSpectator()
+            ? (float) (knownKg != null ? knownKg : totalWeightKg(player)) : -1f;
+        Weights.PenaltyParams params = penaltyParams();
+        // Worn containers sync only when their contents actually changed
+        // (status syncs can fire every 10 ticks while bleeding/on PK).
+        ItemStack rig = PlayerData.get(player, PlayerData.EquipSlot.RIG);
+        ItemStack backpack = PlayerData.get(player, PlayerData.EquipSlot.BACKPACK);
+        String[] snapshot = {rig.isEmpty() ? "" : rig.save(new net.minecraft.nbt.CompoundTag()).toString(),
+                             backpack.isEmpty() ? "" : backpack.save(new net.minecraft.nbt.CompoundTag()).toString()};
+        String[] last = LAST_EQUIP_SNAPSHOT.put(player.getUUID(), snapshot);
+        boolean rigChanged = last == null || !last[0].equals(snapshot[0]);
+        boolean backpackChanged = last == null || !last[1].equals(snapshot[1]);
         com.nekoyukke.tarkovtacz.net.Net.sendStatus(player,
-            new com.nekoyukke.tarkovtacz.net.Net.StatusSync(kg, hp, bleed, fracture, body.painkillerTicks()));
+            new com.nekoyukke.tarkovtacz.net.Net.StatusSync(kg, hp, bleed, fracture,
+                limbEnabled ? body.painkillerTicks() : 0,
+                (float) params.softKg(), (float) params.hardKg(),
+                Config.MEDKIT_HEAL.get().floatValue(), Config.MEDKIT_CHARGES.get(),
+                Config.PAINKILLER_TICKS.get(),
+                rigChanged, rigChanged ? rig : ItemStack.EMPTY,
+                backpackChanged, backpackChanged ? backpack : ItemStack.EMPTY));
     }
     private static void processWeightAndBody(ServerPlayer player, long now) {
         if ((now + player.getId()) % 10 != 0) return;
-        applyMedicalConfig();
         boolean creative = player.getAbilities().instabuild;
+        boolean spectator = player.isSpectator();
         BodyHealth body = BodyHealth.load(player);
         boolean bodyDirty = false;
-        // painkiller countdown + bleeding (10-tick cadence)
-        if (body.painkillerTicks() > 0) { body.tickPainkiller(10); bodyDirty = true; }
-        if (Config.ENABLE_LIMB_DAMAGE.get() && !creative && now % 40 == 0 && body.anyBleeding()) {
-            for (BodyHealth.Part part : BodyHealth.Part.values()) {
-                if (!body.isBleeding(part)) continue;
-                BodyHealth.DamageResult r = body.applyDamage(part, 1.0f);
-                if (r.lethal()) { BodyHealth.save(player, body); player.kill(); return; }
+        boolean limbEnabled = Config.ENABLE_LIMB_DAMAGE.get();
+        if (!limbEnabled) {
+            // Disabled mid-game: penalties/bleeding stop, HUD hides, and a
+            // blacked vital part is restored to 1 so re-enabling (or the
+            // stored state) cannot soft-lock the player. State is kept.
+            if (body.restoreVitalFloor()) bodyDirty = true;
+        } else if (!creative && !spectator && player.isAlive()) {
+            if (body.painkillerTicks() > 0) { body.tickPainkiller(10); bodyDirty = true; }
+            // Bleeding every 40 ticks. Cadence must use the same offset as
+            // the 10-tick gate above: (now+id)%40==0 is reachable for every
+            // entity id, now%40==0 was not (bleeding never progressed for
+            // id%10 != 0).
+            if ((now + player.getId()) % 40 == 0 && body.anyBleeding()) {
+                boolean lethal = false;
+                for (BodyHealth.Part part : BodyHealth.Part.values()) {
+                    if (!body.isBleeding(part)) continue;
+                    if (body.applyDamage(part, 1.0f).lethal()) lethal = true;
+                }
+                bodyDirty = true;
+                BodyHealth.save(player, body); bodyDirty = false;
+                if (lethal) {
+                    scheduleLethal(player, player.damageSources().magic(), now);
+                } else {
+                    bleedGuard = true;
+                    try { player.hurt(player.damageSources().magic(), 0.5f); }
+                    finally { bleedGuard = false; }
+                    if (body.isBlackedOut(BodyHealth.Part.STOMACH))
+                        player.causeFoodExhaustion(0.5f);
+                }
             }
-            bodyDirty = true;
-            bleedGuard = true;
-            try { player.hurt(player.damageSources().magic(), 0.5f); }
-            finally { bleedGuard = false; }
-            if (body.isBlackedOut(BodyHealth.Part.STOMACH))
-                player.causeFoodExhaustion(0.5f);
-        }
-        // vanilla healing (food regen, potions) slowly restores limbs too
-        float health = player.getHealth();
-        Float lastHealth = LAST_HEALTH.put(player.getUUID(), health);
-        if (Config.ENABLE_LIMB_DAMAGE.get() && lastHealth != null && health > lastHealth
-                && body.hasHealableDamage()) {
-            body.healMostDamaged((float) ((health - lastHealth) * Config.LIMB_DAMAGE_SCALE.get()));
-            bodyDirty = true;
+            // Vanilla healing (food regen, potions) restores limbs too,
+            // distributed over damaged parts. A max-health increase
+            // (health boost) is not healing and does not count.
+            float health = player.getHealth();
+            float maxHealth = player.getMaxHealth();
+            Float lastHealth = LAST_HEALTH.put(player.getUUID(), health);
+            Float lastMax = LAST_MAX_HEALTH.put(player.getUUID(), maxHealth);
+            if (lastHealth != null && health > lastHealth && body.hasHealableDamage()) {
+                float boostGain = lastMax == null ? 0 : Math.max(0, maxHealth - lastMax);
+                float healed = health - lastHealth - boostGain;
+                if (healed > 0) {
+                    body.healMostDamaged((float) (healed * Config.LIMB_DAMAGE_SCALE.get()));
+                    bodyDirty = true;
+                }
+            }
+        } else {
+            LAST_HEALTH.put(player.getUUID(), player.getHealth());
+            LAST_MAX_HEALTH.put(player.getUUID(), player.getMaxHealth());
         }
         if (bodyDirty) BodyHealth.save(player, body);
-        // movement penalty: weight x limb state, one transient modifier
+        // Movement penalty: weight x limb state, one transient modifier.
         double mul = 1.0;
         double kg = 0;
-        if (!creative) {
+        if (!creative && !spectator && player.isAlive()) {
             if (Config.ENABLE_WEIGHT.get()) {
                 kg = totalWeightKg(player);
                 mul *= Weights.speedMultiplier(kg, penaltyParams());
-                if (kg >= Config.WEIGHT_HARD_LIMIT.get() && player.isSprinting()) {
+                if (kg >= penaltyParams().hardKg() && player.isSprinting()) {
                     player.setSprinting(false);
                     if (now % 100 == 0) msg(player, "msg.tarkovtacz.overweight");
                 }
-                if (player.isSprinting() || player.getDeltaMovement().horizontalDistanceSqr() > 0.01)
+                // Hunger drain only for actual ground movement: not in a
+                // vehicle, not flying, not spectating.
+                boolean moving = player.isSprinting()
+                    || player.getDeltaMovement().horizontalDistanceSqr() > 0.01;
+                if (moving && player.getVehicle() == null && !player.getAbilities().flying)
                     player.causeFoodExhaustion((float) (0.01 * (Weights.hungerMultiplier(kg, penaltyParams()) - 1.0)));
             }
-            if (Config.ENABLE_LIMB_DAMAGE.get()) mul *= body.limbSpeedMultiplier();
+            if (limbEnabled) mul *= body.limbSpeedMultiplier();
         }
         var attr = player.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MOVEMENT_SPEED);
         if (attr != null) {
@@ -1151,17 +1221,52 @@ public final class Events {
                     WEIGHT_MODIFIER_ID, "tarkovtacz weight/limb", mul - 1.0,
                     net.minecraft.world.entity.ai.attributes.AttributeModifier.Operation.MULTIPLY_TOTAL));
         }
+        int flags = (Config.ENABLE_WEIGHT.get() ? 1 : 0) | (limbEnabled ? 2 : 0)
+            | (creative ? 4 : 0) | (spectator ? 8 : 0);
+        Integer lastFlags = LAST_STATUS_FLAGS.put(player.getUUID(), flags);
         Float lastKg = LAST_WEIGHT.get(player.getUUID());
-        if (bodyDirty || lastKg == null || Math.abs(lastKg - kg) > 0.1) {
+        if (bodyDirty || lastKg == null || Math.abs(lastKg - kg) > 0.1
+                || lastFlags == null || lastFlags != flags) {
             LAST_WEIGHT.put(player.getUUID(), (float) kg);
+            syncStatus(player, kg);
+        }
+    }
+
+    /** Limb-lethal: die next tick through the original damage source so
+     *  totem of undying, kill credit and death messages all apply, and a
+     *  vanilla death from the same hit does not double-fire. */
+    private static void scheduleLethal(ServerPlayer player,
+                                       net.minecraft.world.damagesource.DamageSource source, long now) {
+        PENDING_LETHAL.putIfAbsent(player.getUUID(), new PendingLethal(source, now + 1));
+    }
+    private static void processPendingLethal(ServerPlayer player, long now) {
+        PendingLethal pending = PENDING_LETHAL.get(player.getUUID());
+        if (pending == null || now < pending.dueTick()) return;
+        PENDING_LETHAL.remove(player.getUUID());
+        if (!player.isAlive() || player.isSpectator() || player.getAbilities().instabuild) return;
+        if (!Config.ENABLE_LIMB_DAMAGE.get()) return;
+        BodyHealth body = BodyHealth.load(player);
+        if (!body.isLethal()) return; // healed / restored meanwhile
+        limbKillGuard = true;
+        try { player.hurt(pending.source(), Float.MAX_VALUE / 4); }
+        finally { limbKillGuard = false; }
+        if (player.isAlive()) {
+            // Totem (or another mod) saved them: vital parts back to 1 HP
+            // so the lethal state does not immediately re-trigger.
+            BodyHealth after = BodyHealth.load(player);
+            after.restoreVitalFloor();
+            BodyHealth.save(player, after);
             syncStatus(player);
         }
     }
     @SubscribeEvent
     public static void onJump(net.minecraftforge.event.entity.living.LivingEvent.LivingJumpEvent e) {
         if (!(e.getEntity() instanceof ServerPlayer player)) return;
-        if (!Config.ENABLE_WEIGHT.get() || player.getAbilities().instabuild) return;
-        double mul = Weights.jumpMultiplier(totalWeightKg(player), penaltyParams());
+        if (player.isSpectator()) return;
+        if (!Config.ENABLE_WEIGHT.get() && !Config.ENABLE_LIMB_DAMAGE.get()) return;
+        if (player.getAbilities().instabuild) return;
+        double mul = Config.ENABLE_WEIGHT.get()
+            ? Weights.jumpMultiplier(totalWeightKg(player), penaltyParams()) : 1.0;
         if (Config.ENABLE_LIMB_DAMAGE.get())
             mul *= Math.max(0.4, BodyHealth.load(player).limbSpeedMultiplier());
         if (mul < 0.999) {
@@ -1171,9 +1276,13 @@ public final class Events {
     }
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void onLimbHurt(LivingHurtEvent e) {
-        if (bleedGuard || !Config.ENABLE_LIMB_DAMAGE.get()) return;
+        if (bleedGuard || limbKillGuard || !Config.ENABLE_LIMB_DAMAGE.get()) return;
         if (!(e.getEntity() instanceof ServerPlayer player)) return;
-        if (player.getAbilities().instabuild || e.getAmount() <= 0) return;
+        if (player.getAbilities().instabuild || player.isSpectator() || !player.isAlive()
+                || e.getAmount() <= 0) return;
+        // Absorption hearts soak damage before it reaches the body.
+        float effective = BodyHealth.effectiveAfterAbsorption(e.getAmount(), player.getAbsorptionAmount());
+        if (effective <= 0) return;
         var source = e.getSource();
         String msgId = source.getMsgId();
         BodyHealth.DamageKind kind;
@@ -1184,30 +1293,50 @@ public final class Events {
             kind = BodyHealth.DamageKind.GUNSHOT;
         else if (source.getEntity() instanceof LivingEntity) kind = BodyHealth.DamageKind.MELEE;
         else kind = BodyHealth.DamageKind.OTHER;
-        double relHeight = 0.65;
-        var direct = source.getDirectEntity();
-        if (direct != null && direct != source.getEntity())
-            relHeight = (direct.getY() - player.getY()) / Math.max(0.1, player.getBbHeight());
-        else if (source.getEntity() instanceof LivingEntity attacker)
-            relHeight = (attacker.getEyeY() - player.getY()) / Math.max(0.1, player.getBbHeight());
         BodyHealth body = BodyHealth.load(player);
-        BodyHealth.Part part = BodyHealth.estimatePart(relHeight, kind, RNG);
-        BodyHealth.DamageResult r = body.applyDamage(part,
-            (float) (e.getAmount() * Config.LIMB_DAMAGE_SCALE.get()), kind, RNG,
-            Config.BLEED_CHANCE.get(), Config.FRACTURE_CHANCE.get());
+        float limbAmount = (float) (effective * Config.LIMB_DAMAGE_SCALE.get());
+        BodyHealth.DamageResult r;
+        if (kind == BodyHealth.DamageKind.OTHER) {
+            // Environment damage (fire, drown, starve, poison, suffocate)
+            // spreads over the whole body. Sources vanilla cannot kill
+            // with (poison; starvation below hard) and hits the player's
+            // vanilla HP survives keep vital parts at >= 1 HP.
+            boolean vanillaNonLethal = msgId.equals("poison")
+                || (msgId.equals("starve")
+                    && player.level().getDifficulty() != net.minecraft.world.Difficulty.HARD)
+                || player.getHealth() - effective > 0;
+            r = body.applyDamageSpread(limbAmount, vanillaNonLethal ? 1f : 0f);
+        } else {
+            double relHeight = 0.65;
+            var direct = source.getDirectEntity();
+            if (direct != null && direct != source.getEntity())
+                relHeight = (direct.getY() - player.getY()) / Math.max(0.1, player.getBbHeight());
+            else if (kind == BodyHealth.DamageKind.GUNSHOT
+                    && source.getEntity() instanceof LivingEntity attacker)
+                relHeight = (attacker.getEyeY() - player.getY()) / Math.max(0.1, player.getBbHeight());
+            BodyHealth.Part part = BodyHealth.estimatePart(relHeight, kind, RNG);
+            r = body.applyDamage(part, limbAmount, kind, RNG,
+                Config.BLEED_CHANCE.get(), Config.FRACTURE_CHANCE.get());
+        }
         BodyHealth.save(player, body);
         syncStatus(player);
-        if (r.lethal() && player.isAlive()) player.kill();
+        if (r.lethal()) scheduleLethal(player, source, now());
     }
 
     // ---------- equip keys ----------
     public static void handleEquipAction(ServerPlayer player, int action) {
+        if (action < 0 || action > 3) return; // invalid values never become valid actions
         if (!Config.ENABLE_EQUIP.get() && action < 2) return;
         PlayerData.EquipSlot slot = (action % 2 == 0)
             ? PlayerData.EquipSlot.RIG : PlayerData.EquipSlot.BACKPACK;
         if (action >= 2) { // unequip into inventory (or drop, never vanish)
             ItemStack worn = PlayerData.clear(player, slot);
             if (!worn.isEmpty()) {
+                if (worn.getCount() > 1) { // corrupt count: split, return every copy
+                    ItemStack excess = worn.copy(); excess.setCount(worn.getCount() - 1);
+                    worn.setCount(1);
+                    TarkovTacz.giveOrDrop(player, excess);
+                }
                 TarkovTacz.giveOrDrop(player, worn);
                 msg(player, "msg.tarkovtacz.unequipped", worn.getHoverName());
                 syncStatus(player);
@@ -1233,61 +1362,140 @@ public final class Events {
     private static String searchId(ServerPlayer player, BlockPos pos) {
         return player.level().dimension().location() + "@" + pos.asLong();
     }
-    private static void saveSearchState(ServerPlayer player, ChestGridMenu menu) {
+    /** Persist revealed flags + item fingerprints, LRU-capped at 64
+     *  containers (least recently saved evicted first). */
+    public static void saveSearchState(ServerPlayer player, ChestGridMenu menu) {
         var data = persistentData(player);
-        net.minecraft.nbt.CompoundTag all = data.contains(SEARCH_KEY)
+        net.minecraft.nbt.CompoundTag all = data.contains(SEARCH_KEY, net.minecraft.nbt.Tag.TAG_COMPOUND)
             ? data.getCompound(SEARCH_KEY) : new net.minecraft.nbt.CompoundTag();
+        String id = searchId(player, menu.pos);
         boolean[] revealed = menu.getRevealedSlots();
+        String[] prints = menu.getFingerprints();
         byte[] bytes = new byte[revealed.length];
-        for (int i = 0; i < revealed.length; i++) bytes[i] = (byte) (revealed[i] ? 1 : 0);
-        all.putByteArray(searchId(player, menu.pos), bytes);
-        // cap stored containers: drop arbitrary old entries beyond 64
-        while (all.getAllKeys().size() > 64) {
-            String first = all.getAllKeys().iterator().next();
-            if (first.equals(searchId(player, menu.pos))) break;
-            all.remove(first);
+        net.minecraft.nbt.ListTag printList = new net.minecraft.nbt.ListTag();
+        for (int i = 0; i < revealed.length; i++) {
+            bytes[i] = (byte) (revealed[i] ? 1 : 0);
+            printList.add(net.minecraft.nbt.StringTag.valueOf(prints[i] == null ? "" : prints[i]));
         }
+        net.minecraft.nbt.CompoundTag entry = new net.minecraft.nbt.CompoundTag();
+        entry.putByteArray("revealed", bytes);
+        entry.put("prints", printList);
+        all.put(id, entry);
+        // LRU order list
+        net.minecraft.nbt.ListTag order = all.contains("_order", net.minecraft.nbt.Tag.TAG_LIST)
+            ? all.getList("_order", net.minecraft.nbt.Tag.TAG_STRING) : new net.minecraft.nbt.ListTag();
+        for (int i = order.size() - 1; i >= 0; i--)
+            if (order.getString(i).equals(id)) order.remove(i);
+        order.add(net.minecraft.nbt.StringTag.valueOf(id));
+        while (order.size() > 64) {
+            String evict = order.getString(0);
+            order.remove(0);
+            all.remove(evict);
+        }
+        all.put("_order", order);
         data.put(SEARCH_KEY, all);
     }
-    private static boolean[] loadSearchState(ServerPlayer player, BlockPos pos, int size) {
+    private record SavedSearch(boolean[] revealed, String[] prints) {}
+    private static SavedSearch loadSearchState(ServerPlayer player, BlockPos pos, int size) {
         var data = persistentData(player);
-        if (!data.contains(SEARCH_KEY)) return null;
-        byte[] bytes = data.getCompound(SEARCH_KEY).getByteArray(searchId(player, pos));
+        if (!data.contains(SEARCH_KEY, net.minecraft.nbt.Tag.TAG_COMPOUND)) return null;
+        var all = data.getCompound(SEARCH_KEY);
+        String id = searchId(player, pos);
+        // Legacy format (bare byte array, no fingerprints): search restarts
+        // rather than trusting flags that may point at different items.
+        if (!all.contains(id, net.minecraft.nbt.Tag.TAG_COMPOUND)) return null;
+        var entry = all.getCompound(id);
+        byte[] bytes = entry.getByteArray("revealed");
+        var printList = entry.getList("prints", net.minecraft.nbt.Tag.TAG_STRING);
         if (bytes.length == 0) return null;
-        boolean[] out = new boolean[size];
-        for (int i = 0; i < Math.min(size, bytes.length); i++) out[i] = bytes[i] != 0;
-        return out;
+        boolean[] revealed = new boolean[size];
+        String[] prints = new String[size];
+        for (int i = 0; i < Math.min(size, bytes.length); i++) {
+            revealed[i] = bytes[i] != 0;
+            String fp = i < printList.size() ? printList.getString(i) : "";
+            prints[i] = fp.isEmpty() ? null : fp;
+            if (prints[i] == null) revealed[i] = false;
+        }
+        return new SavedSearch(revealed, prints);
     }
     @SubscribeEvent
     public static void onRightClickBlock(PlayerInteractEvent.RightClickBlock e) {
         if (e.getLevel().isClientSide || !(e.getEntity() instanceof ServerPlayer player)) return;
         if (!Config.ENABLE_CHEST_GRID.get() || !Config.ENABLE_GRID.get()) return;
-        if (player.isShiftKeyDown() || player.isSpectator()) return;
+        if (player.isSpectator()) return;
+        // Sneak + empty hands opens the grid (vanilla would open the GUI
+        // and bypass search); sneak holding an item keeps vanilla
+        // place/use behavior.
+        if (player.isShiftKeyDown()
+                && !(player.getMainHandItem().isEmpty() && player.getOffhandItem().isEmpty())) return;
         if (e.getHand() != net.minecraft.world.InteractionHand.MAIN_HAND) return; // event fires per hand
         BlockPos pos = e.getPos();
         var state = e.getLevel().getBlockState(pos);
         net.minecraft.world.Container container = null;
-        if (state.getBlock() instanceof net.minecraft.world.level.block.ChestBlock chest)
+        BlockPos canonical = pos;
+        boolean isChest = state.getBlock() instanceof net.minecraft.world.level.block.ChestBlock;
+        boolean isBarrel = state.getBlock() instanceof net.minecraft.world.level.block.BarrelBlock;
+        boolean isShulker = state.getBlock() instanceof net.minecraft.world.level.block.ShulkerBoxBlock;
+        if (isChest) {
+            var chest = (net.minecraft.world.level.block.ChestBlock) state.getBlock();
             container = net.minecraft.world.level.block.ChestBlock.getContainer(chest, state, e.getLevel(), pos, false);
-        else if (e.getLevel().getBlockEntity(pos) instanceof net.minecraft.world.Container c
-                && (state.getBlock() instanceof net.minecraft.world.level.block.BarrelBlock
-                    || state.getBlock() instanceof net.minecraft.world.level.block.ShulkerBoxBlock))
+            // Double chest: canonical (min) half position keys search state
+            // and both halves unpack loot / check lid blockage.
+            if (state.getValue(net.minecraft.world.level.block.ChestBlock.TYPE)
+                    != net.minecraft.world.level.block.state.properties.ChestType.SINGLE) {
+                BlockPos other = pos.relative(
+                    net.minecraft.world.level.block.ChestBlock.getConnectedDirection(state));
+                canonical = pos.compareTo(other) <= 0 ? pos : other;
+                if (net.minecraft.world.level.block.ChestBlock.isChestBlockedAt(e.getLevel(), pos)
+                        || net.minecraft.world.level.block.ChestBlock.isChestBlockedAt(e.getLevel(), other))
+                    return; // lid blocked: vanilla refuses too
+                unpackLoot(player, e.getLevel(), pos);
+                unpackLoot(player, e.getLevel(), other);
+            } else {
+                if (net.minecraft.world.level.block.ChestBlock.isChestBlockedAt(e.getLevel(), pos)) return;
+                unpackLoot(player, e.getLevel(), pos);
+            }
+        } else if ((isBarrel || isShulker)
+                && e.getLevel().getBlockEntity(pos) instanceof net.minecraft.world.Container c) {
+            if (isShulker) {
+                // Vanilla refuses when the lid cannot open (solid block in
+                // the facing direction).
+                var facing = state.getValue(net.minecraft.world.level.block.ShulkerBoxBlock.FACING);
+                BlockPos front = pos.relative(facing);
+                if (e.getLevel().getBlockState(front).isSolidRender(e.getLevel(), front)) return;
+            }
             container = c;
+            unpackLoot(player, e.getLevel(), pos);
+        }
         if (container == null) return;
-        if (container instanceof net.minecraft.world.level.block.entity.RandomizableContainerBlockEntity rc)
-            rc.unpackLootTable(player);
+        // Vanilla side effects: open statistic + piglin anger.
+        player.awardStat(isChest ? net.minecraft.stats.Stats.OPEN_CHEST
+            : isBarrel ? net.minecraft.stats.Stats.OPEN_BARREL
+            : net.minecraft.stats.Stats.OPEN_SHULKER_BOX);
+        net.minecraft.world.entity.monster.piglin.PiglinAi.angerNearbyPiglins(player, false);
         e.setCanceled(true);
         e.setCancellationResult(net.minecraft.world.InteractionResult.SUCCESS);
         int cols = Config.CHEST_GRID_COLS.get();
         int rows = ChestGridMenu.computeRows(container, cols);
         net.minecraft.world.Container cont = container;
-        boolean[] saved = loadSearchState(player, pos, cont.getContainerSize());
+        BlockPos menuPos = canonical;
+        SavedSearch saved = loadSearchState(player, menuPos, cont.getContainerSize());
+        // Custom container name wins over the block name.
+        net.minecraft.network.chat.Component title = state.getBlock().getName();
+        if (e.getLevel().getBlockEntity(pos) instanceof net.minecraft.world.Nameable nameable
+                && nameable.hasCustomName())
+            title = nameable.getDisplayName();
         net.minecraftforge.network.NetworkHooks.openScreen(player, new net.minecraft.world.SimpleMenuProvider(
             (id, inv, p) -> {
-                ChestGridMenu menu = new ChestGridMenu(id, inv, cont, pos, cols, rows);
-                if (saved != null) menu.setRevealedSlots(saved);
+                ChestGridMenu menu = new ChestGridMenu(id, inv, cont, menuPos, cols, rows);
+                if (saved != null) menu.setRevealedSlots(saved.revealed(), saved.prints());
                 return menu;
-            }, state.getBlock().getName()),
-            buf -> ChestGridMenu.writeOpenData(buf, pos, cols, rows, cont.getContainerSize()));
+            }, title),
+            buf -> ChestGridMenu.writeOpenData(buf, menuPos, cols, rows, cont.getContainerSize()));
+    }
+    private static void unpackLoot(ServerPlayer player, net.minecraft.world.level.Level level, BlockPos pos) {
+        if (level.getBlockEntity(pos)
+                instanceof net.minecraft.world.level.block.entity.RandomizableContainerBlockEntity rc)
+            rc.unpackLootTable(player);
     }
 }

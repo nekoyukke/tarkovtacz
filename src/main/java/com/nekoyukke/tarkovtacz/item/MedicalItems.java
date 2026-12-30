@@ -1,5 +1,6 @@
 package com.nekoyukke.tarkovtacz.item;
 
+import com.nekoyukke.tarkovtacz.Config;
 import com.nekoyukke.tarkovtacz.health.BodyHealth;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvent;
@@ -70,6 +71,8 @@ public final class MedicalItems {
 
         @Override public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
             ItemStack stack = player.getItemInHand(hand);
+            if (!Config.ENABLE_LIMB_DAMAGE.get() || player.isSpectator())
+                return InteractionResultHolder.fail(stack);
             if (!level.isClientSide) {
                 BodyHealth body = BodyHealth.load(player);
                 if (!canUse(body, stack)) {
@@ -86,12 +89,15 @@ public final class MedicalItems {
 
         @Override public ItemStack finishUsingItem(ItemStack stack, Level level, LivingEntity entity) {
             if (level.isClientSide || !(entity instanceof Player player)) return stack;
+            if (!Config.ENABLE_LIMB_DAMAGE.get() || player.isSpectator() || !player.isAlive()) return stack;
             BodyHealth body = BodyHealth.load(player);
             if (!canUse(body, stack) || !applyEffect(player, body, stack)) {
                 if (failMsgKey() != null) msg(player, failMsgKey());
                 return stack;
             }
             BodyHealth.save(player, body);
+            if (player instanceof net.minecraft.server.level.ServerPlayer sp)
+                com.nekoyukke.tarkovtacz.Events.syncStatus(sp); // HUD must not lag the treatment
             level.playSound(null, player.blockPosition(), sound(), SoundSource.PLAYERS, 0.7f, 1.0f);
             if (!player.getAbilities().instabuild && consumeWholeItem()) stack.shrink(1);
             return stack;
@@ -120,7 +126,7 @@ public final class MedicalItems {
     public static class SplintItem extends MedicalItem {
         public SplintItem() { super(4); }
         @Override protected int useTicks() { return splintUseTicks; }
-        @Override protected boolean canUse(BodyHealth body, ItemStack stack) { return body.anyFracture(); }
+        @Override protected boolean canUse(BodyHealth body, ItemStack stack) { return body.hasSplintableFracture(); }
         @Override protected String failMsgKey() { return "msg.tarkovtacz.no_fracture"; }
         @Override protected SoundEvent sound() { return SoundEvents.STONE_PLACE; }
         @Override protected boolean applyEffect(Player player, BodyHealth body, ItemStack stack) {
@@ -143,8 +149,12 @@ public final class MedicalItems {
     public static class PainkillerItem extends MedicalItem {
         public PainkillerItem() { super(8); }
         @Override protected int useTicks() { return painkillerUseTicks; }
-        @Override protected boolean canUse(BodyHealth body, ItemStack stack) { return true; }
-        @Override protected String failMsgKey() { return null; }
+        /** Re-dosing while most of the previous dose remains only wastes
+         *  the item (applyPainkiller takes the max): refuse above 75%. */
+        @Override protected boolean canUse(BodyHealth body, ItemStack stack) {
+            return body.painkillerTicks() < painkillerDurationTicks * 3 / 4;
+        }
+        @Override protected String failMsgKey() { return "msg.tarkovtacz.painkiller_active"; }
         @Override protected SoundEvent sound() { return SoundEvents.GENERIC_DRINK; }
         @Override protected UseAnim anim() { return UseAnim.DRINK; }
         @Override protected boolean applyEffect(Player player, BodyHealth body, ItemStack stack) {
@@ -153,7 +163,10 @@ public final class MedicalItems {
             return true;
         }
         @Override public void appendHoverText(ItemStack s, Level l, List<Component> tip, TooltipFlag f) {
-            tip.add(Component.translatable("tooltip.tarkovtacz.painkiller", painkillerDurationTicks / 20));
+            int ticks = l != null && l.isClientSide
+                && com.nekoyukke.tarkovtacz.net.Net.clientPainkillerDurationTicks > 0
+                ? com.nekoyukke.tarkovtacz.net.Net.clientPainkillerDurationTicks : painkillerDurationTicks;
+            tip.add(Component.translatable("tooltip.tarkovtacz.painkiller", ticks / 20));
         }
     }
 
@@ -202,10 +215,15 @@ public final class MedicalItems {
         }
 
         @Override public void appendHoverText(ItemStack s, Level l, List<Component> tip, TooltipFlag f) {
+            boolean synced = l != null && l.isClientSide
+                && com.nekoyukke.tarkovtacz.net.Net.clientMedkitMaxCharges > 0;
+            float heal = synced ? com.nekoyukke.tarkovtacz.net.Net.clientMedkitHeal : medkitHealPerCharge;
+            int maxCharges = synced ? com.nekoyukke.tarkovtacz.net.Net.clientMedkitMaxCharges
+                : Math.max(0, medkitMaxCharges);
             tip.add(Component.translatable("tooltip.tarkovtacz.medkit_ai2",
-                String.format("%.0f", medkitHealPerCharge)));
+                String.format("%.0f", heal)));
             tip.add(Component.translatable("tooltip.tarkovtacz.medkit_charges",
-                charges(s), Math.max(0, medkitMaxCharges)));
+                charges(s), maxCharges));
         }
     }
 }

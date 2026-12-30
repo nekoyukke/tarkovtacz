@@ -16,7 +16,8 @@ public final class ItemSizes {
     private static int cacheHash = Integer.MIN_VALUE;
     public static int[] sizeOf(ItemStack stack) {
         if (!stack.isEmpty()) {
-            int h = Config.SIZE_OVERRIDES.get().hashCode() * 31 + Config.ATTACHMENT_SIZE_BONUS.get().hashCode();
+            int h = Config.SIZE_OVERRIDES.get().hashCode() * 31 + Config.ATTACHMENT_SIZE_BONUS.get().hashCode()
+                + Config.PROFILES.get().hashCode() * 131;
             if (h != cacheHash) { CACHE.clear(); cacheHash = h; }
             // Key on size-relevant identity only: whole-NBT keys churn every shot
             // (condition/queue tags) and bloat the cache.
@@ -27,7 +28,8 @@ public final class ItemSizes {
                 + "|" + (stack.getItem() instanceof com.nekoyukke.tarkovtacz.item.MagazineItem
                         ? GunState.magFamily(stack) + ":" + GunState.magCapacity(stack) : "")
                 + "|" + (keyAtt != null ? String.valueOf(keyAtt.getAttachmentId(stack)) : "")
-                + "|" + (keyGun != null ? AttachmentSizes.cacheKeyPart(stack) : "");
+                + "|" + (keyGun != null ? AttachmentSizes.cacheKeyPart(stack) : "")
+                + "|" + dummyKey(stack);
             int[] hit = CACHE.get(key);
             if (hit != null) return hit;
             int[] r = sizeOfUncached(stack);
@@ -36,8 +38,18 @@ public final class ItemSizes {
         }
         return sizeOfUncached(stack);
     }
+    /** Unsearched-chest dummy stacks carry only their footprint (B2). */
+    private static String dummyKey(ItemStack stack) {
+        var tag = stack.getTag();
+        return tag != null && tag.contains("tarkovtacz_dummy_w")
+            ? "dummy" + tag.getInt("tarkovtacz_dummy_w") + "x" + tag.getInt("tarkovtacz_dummy_h") : "";
+    }
     private static int[] sizeOfUncached(ItemStack stack) {
         if (stack.isEmpty()) return new int[]{1, 1};
+        var dummyTag = stack.getTag();
+        if (dummyTag != null && dummyTag.contains("tarkovtacz_dummy_w"))
+            return new int[]{Math.max(1, Math.min(16, dummyTag.getInt("tarkovtacz_dummy_w"))),
+                             Math.max(1, Math.min(16, dummyTag.getInt("tarkovtacz_dummy_h")))};
         ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
         IGun gun = IGun.getIGunOrNull(stack);
         String gunId = gun != null ? gun.getGunId(stack).toString() : null;
@@ -51,7 +63,6 @@ public final class ItemSizes {
         }
         if (gun != null) {
             Profile prof = TarkovTacz.profileOf(stack);
-            AttachmentSizes.setTableOverride(new java.util.ArrayList<>(Config.ATTACHMENT_SIZE_BONUS.get()));
             if (prof != null && prof.grid != null)
                 return AttachmentSizes.sizedWithAttachments(prof.grid.clone(), stack);
             String type = TimelessAPI.getCommonGunIndex(gun.getGunId(stack)).map(i -> i.getType()).orElse("");

@@ -110,7 +110,7 @@ public final class Config {
         b.pop(); b.push("chestGrid");
         ENABLE_CHEST_GRID = b.comment("Vanilla chests/barrels/shulker boxes open as a searched grid instead of the vanilla GUI.").define("enableChestGrid", true);
         CHEST_SEARCH_TICKS = b.comment("Ticks to reveal each item while searching a container.").defineInRange("searchTicksPerItem", 14, 1, 200);
-        CHEST_GRID_COLS = b.defineInRange("gridColumns", 12, 6, 20);
+        CHEST_GRID_COLS = b.defineInRange("gridColumns", 12, 6, 16);
         b.pop(); b.push("limbDamage");
         ENABLE_LIMB_DAMAGE = b.comment("Per-limb HP, bleeding, fractures and medical items.").define("enableLimbDamage", true);
         LIMB_DAMAGE_SCALE = b.comment("Vanilla damage -> limb HP damage multiplier (limb pool is 440 total).").defineInRange("damageScale", 4.0, 0, 50);

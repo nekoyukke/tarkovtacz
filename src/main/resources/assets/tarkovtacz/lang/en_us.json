@@ -70,6 +70,7 @@
  "msg.tarkovtacz.splint_used": "Healed fracture: %s",
  "msg.tarkovtacz.painkiller_used": "Painkiller: %ss",
  "msg.tarkovtacz.medkit_used": "Healed %s by %s",
+ "msg.tarkovtacz.painkiller_active": "Painkiller still active",
  "msg.tarkovtacz.no_bleeding": "Not bleeding",
  "msg.tarkovtacz.no_fracture": "No fracture",
  "msg.tarkovtacz.nothing_to_heal": "Nothing to heal",

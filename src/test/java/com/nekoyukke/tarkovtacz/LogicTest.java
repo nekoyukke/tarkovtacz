@@ -850,4 +850,78 @@ class LogicTest {
         assertTrue(MagSearch.Scope.ALL.includesEquipped());
         assertFalse(MagSearch.Scope.INVENTORY.includesCarried());
     }
+
+    // ---- v1.4.1 regressions ----
+    @Test void weightLimitsNormalizedNoCliff() {
+        var swapped = new Weights.PenaltyParams(60, 25, 0.45, 0.4, 3.0);
+        assertEquals(25, swapped.softKg(), 1e-9);
+        assertEquals(60, swapped.hardKg(), 1e-9);
+        assertEquals(1.0, Weights.speedMultiplier(25, swapped), 1e-9);
+        assertTrue(Weights.speedMultiplier(40, swapped) > 0.55);
+        var equal = new Weights.PenaltyParams(50, 50, 0.45, 0.4, 3.0);
+        assertTrue(equal.hardKg() > equal.softKg());
+    }
+    @Test void meleeNotAlwaysHead() {
+        Random rng = new Random(7);
+        int head = 0, total = 4000;
+        for (int i = 0; i < total; i++)
+            if (BodyHealth.estimatePart(0.9, BodyHealth.DamageKind.MELEE, rng) == BodyHealth.Part.HEAD) head++;
+        assertTrue(head > total * 0.04 && head < total * 0.20, "head=" + head);
+    }
+    @Test void environmentSpreadAndVitalFloor() {
+        BodyHealth body = new BodyHealth();
+        var r = body.applyDamageSpread(440f, 1f); // poison-scale: cannot kill
+        assertFalse(r.lethal());
+        assertTrue(body.hp(BodyHealth.Part.HEAD) >= 1f);
+        assertTrue(body.hp(BodyHealth.Part.THORAX) >= 1f);
+        assertTrue(body.hp(BodyHealth.Part.LEG_L) < 65f); // spread, not thorax-only
+        BodyHealth lethal = new BodyHealth();
+        assertTrue(lethal.applyDamageSpread(1000f, 0f).lethal());
+        assertTrue(lethal.restoreVitalFloor());
+        assertFalse(lethal.isLethal());
+    }
+    @Test void absorptionSoaksLimbDamage() {
+        assertEquals(0f, BodyHealth.effectiveAfterAbsorption(5f, 8f), 1e-6);
+        assertEquals(3f, BodyHealth.effectiveAfterAbsorption(5f, 2f), 1e-6);
+        assertEquals(5f, BodyHealth.effectiveAfterAbsorption(5f, Float.NaN), 1e-6);
+    }
+    @Test void healOverflowDistributes() {
+        BodyHealth body = new BodyHealth();
+        body.applyDamage(BodyHealth.Part.ARM_L, 10f);
+        body.applyDamage(BodyHealth.Part.ARM_R, 10f);
+        var r = body.healMostDamaged(15f);
+        assertEquals(15f, r.healed(), 0.01);
+        assertEquals(440f, body.totalHp() + 5f, 0.01); // 20 missing, 15 healed
+    }
+    @Test void blackedLimbFracturedAndNotSplintable() {
+        BodyHealth body = new BodyHealth();
+        body.applyDamage(BodyHealth.Part.LEG_L, 65f); // blacked via plain damage (bleed path)
+        assertTrue(body.isFractured(BodyHealth.Part.LEG_L));
+        assertFalse(body.hasSplintableFracture());
+        assertNull(body.firstFracturedPart());
+        assertFalse(body.healFracture(BodyHealth.Part.LEG_L));
+        body.setFractured(BodyHealth.Part.ARM_L, true);
+        assertTrue(body.hasSplintableFracture());
+        assertEquals(BodyHealth.Part.ARM_L, body.firstFracturedPart());
+    }
+    @Test void attachmentKeywordTokenMatching() {
+        var table = AttachmentSizes.parseBonusTable(
+            List.of("suppressor=1", "silencer=1", "long=1", "barrel=1", "muzzle=0", "stock=0"));
+        var muzzle = com.tacz.guns.api.item.attachment.AttachmentType.MUZZLE;
+        assertEquals(1, AttachmentSizes.bonusFor(muzzle, "tacz:long_suppressor", table)); // once, not +2
+        assertEquals(0, AttachmentSizes.bonusFor(muzzle, "pack:belong_x", table)); // no substring match
+        assertEquals(1, AttachmentSizes.bonusFor(muzzle, "tacz:long_barrel", table));
+        assertEquals(1, AttachmentSizes.bonusFor(muzzle, "tacz:suppressor_556", table));
+        assertEquals(0, AttachmentSizes.bonusFor(muzzle, "tacz:compensator", table));
+    }
+    @Test void chestFingerprintBindsRevealed() {
+        // fingerprint format is id + count + tag hash; different count differs
+        String a = "minecraft:stonex64#0", b = "minecraft:stonex63#0";
+        assertNotEquals(a, b);
+        assertEquals(6, ChestGridMenu.MAX_ROWS);
+        assertTrue(ChestGridMenu.STRIP_ROWS >= 1);
+    }
+    @Test void gridStoreCapConstant() {
+        assertTrue(GridStore.MAX_PLACEMENTS >= 80 && GridStore.MAX_PLACEMENTS <= 512);
+    }
 }

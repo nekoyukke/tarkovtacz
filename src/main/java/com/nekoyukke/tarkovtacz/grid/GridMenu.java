@@ -17,6 +17,12 @@ public class GridMenu extends AbstractContainerMenu {
     public final int equipOrdinal;
     private final net.minecraft.world.SimpleContainer equipBox = new net.minecraft.world.SimpleContainer(1);
     private final Player player;
+    /** Serialized worn container as last seen/written by this menu. If the
+     *  stored worn container changes underneath us (reload completing into
+     *  the rig, equip swap via use packet, ...), persistEquipped must NOT
+     *  overwrite it with this menu's stale copy: that duplicated/vanished
+     *  magazines. On divergence the menu closes without writing. */
+    private String equipBaseline;
 
     public GridMenu(int id, Inventory inv, FriendlyByteBuf buf) {
         this(id, inv, buf.readEnum(InteractionHand.class), buf.readUUID(), buf.readVarInt(), buf.readVarInt(),
@@ -33,6 +39,8 @@ public class GridMenu extends AbstractContainerMenu {
             ItemStack worn = com.nekoyukke.tarkovtacz.player.PlayerData.get(inv.player,
                 com.nekoyukke.tarkovtacz.player.PlayerData.EquipSlot.values()[equipOrdinal]);
             if (matches(worn)) equipBox.setItem(0, worn);
+            equipBaseline = snapshotOf(com.nekoyukke.tarkovtacz.player.PlayerData.get(player,
+                com.nekoyukke.tarkovtacz.player.PlayerData.EquipSlot.values()[equipOrdinal]));
         }
         int invY = GRID_Y + rows * CELL + 14;
         for (int r = 0; r < 3; r++) for (int c = 0; c < 9; c++)
@@ -44,12 +52,33 @@ public class GridMenu extends AbstractContainerMenu {
             @Override public boolean mayPickup(Player p) { return false; }
             @Override public boolean mayPlace(ItemStack s) { return false; }
         });
+        // Re-place grown guns (attachment size) on open, not only on the
+        // first click, so the screen never renders an overflowing layout.
+        if (!inv.player.level().isClientSide) {
+            ItemStack container = containerStack();
+            if (!container.isEmpty()) { sanitize(container); persistEquipped(); }
+        }
+    }
+    private static String snapshotOf(ItemStack s) {
+        return s == null || s.isEmpty() ? "" : s.save(new net.minecraft.nbt.CompoundTag()).toString();
+    }
+    /** True when the stored worn container still equals our baseline. */
+    private boolean equipInSync() {
+        if (equipOrdinal < 0 || player.level().isClientSide) return true;
+        ItemStack stored = com.nekoyukke.tarkovtacz.player.PlayerData.get(player,
+            com.nekoyukke.tarkovtacz.player.PlayerData.EquipSlot.values()[equipOrdinal]);
+        return snapshotOf(stored).equals(equipBaseline == null ? "" : equipBaseline);
     }
     private void persistEquipped() {
         if (equipOrdinal < 0 || player.level().isClientSide) return;
+        if (!equipInSync()) return; // changed underneath us: never overwrite
         ItemStack worn = equipBox.getItem(0);
-        if (!worn.isEmpty()) com.nekoyukke.tarkovtacz.player.PlayerData.set(player,
-            com.nekoyukke.tarkovtacz.player.PlayerData.EquipSlot.values()[equipOrdinal], worn);
+        if (!worn.isEmpty() && com.nekoyukke.tarkovtacz.player.PlayerData.set(player,
+                com.nekoyukke.tarkovtacz.player.PlayerData.EquipSlot.values()[equipOrdinal], worn)) {
+            equipBaseline = snapshotOf(worn);
+            if (player instanceof net.minecraft.server.level.ServerPlayer sp)
+                com.nekoyukke.tarkovtacz.Events.syncStatus(sp);
+        }
     }
     public int imageWidth() { return Math.max(cols * CELL, 9 * CELL) + 16; }
     public int imageHeight() { return GRID_Y + rows * CELL + 14 + 76; }
@@ -70,7 +99,9 @@ public class GridMenu extends AbstractContainerMenu {
     @Override public boolean stillValid(Player p) {
         if (!p.isAlive() || containerStack().isEmpty()) return false;
         if (equipOrdinal >= 0 && !p.level().isClientSide)
-            return com.nekoyukke.tarkovtacz.player.PlayerData.has(p,
+            // Divergence (reload/swap under the open menu) closes the menu
+            // without persisting the stale copy.
+            return equipInSync() && com.nekoyukke.tarkovtacz.player.PlayerData.has(p,
                 com.nekoyukke.tarkovtacz.player.PlayerData.EquipSlot.values()[equipOrdinal]);
         return true;
     }
@@ -84,6 +115,7 @@ public class GridMenu extends AbstractContainerMenu {
     @Override public ItemStack quickMoveStack(Player p, int index) { ItemStack r = quickMoveInner(p, index); persistEquipped(); return r; }
     private ItemStack quickMoveInner(Player p, int index) {
         if (p.level().isClientSide) return ItemStack.EMPTY; // server moves, client syncs
+        if (!equipInSync()) return ItemStack.EMPTY; // stale copy: menu will close
         if (index < 0 || index >= slots.size()) return ItemStack.EMPTY;
         Slot slot = slots.get(index);
         if (slot == null || !slot.hasItem()) return ItemStack.EMPTY;
@@ -105,43 +137,16 @@ public class GridMenu extends AbstractContainerMenu {
      * relocate what fits, eject the rest to the player instead of trapping it.
      */
     private void sanitize(ItemStack container) {
-        List<GridStore.Placement> placements = GridStore.load(container);
-        // Corrupt NBT can hold far more placements than cells; eject the excess
-        // instead of running repair over an unbounded list.
-        int maxPlacements = Math.max(1, cols * rows);
-        if (placements.size() > maxPlacements) {
-            List<GridStore.Placement> excess = placements.subList(maxPlacements, placements.size());
-            for (GridStore.Placement p : excess)
-                if (!player.getInventory().add(p.stack) && !p.stack.isEmpty()) player.drop(p.stack, false);
-            placements = new ArrayList<>(placements.subList(0, maxPlacements));
-            GridStore.save(container, placements);
-            player.getInventory().setChanged();
-        }
-        List<GridMath.Rect> fixed = GridMath.repair(cols, rows, GridStore.rects(placements));
-        boolean changed = false;
-        List<GridStore.Placement> out = new ArrayList<>();
-        for (int i = 0; i < placements.size(); i++) {
-            GridStore.Placement p = placements.get(i);
-            GridMath.Rect r = fixed.get(i);
-            if (r == null) {
-                changed = true;
-                if (!player.getInventory().add(p.stack) && !p.stack.isEmpty()) player.drop(p.stack, false);
-                continue;
-            }
-            int[] size = ItemSizes.sizeOf(p.stack);
-            boolean rot = r.w() == size[1] && r.h() == size[0] && size[0] != size[1] ? !p.rotated : p.rotated;
-            // repair() may have rotated relative to the rect it was given
-            if (r.w() == size[0] && r.h() == size[1]) rot = false;
-            else if (r.w() == size[1] && r.h() == size[0]) rot = true;
-            if (r.x() != p.x || r.y() != p.y || rot != p.rotated) changed = true;
-            out.add(new GridStore.Placement(p.stack, r.x(), r.y(), rot));
-        }
-        if (changed) { GridStore.save(container, out); player.getInventory().setChanged(); }
+        boolean changed = GridStore.sanitize(container, cols, rows, stack -> {
+            if (!player.getInventory().add(stack) && !stack.isEmpty()) player.drop(stack, false);
+        });
+        if (changed) player.getInventory().setChanged();
     }
 
     public void handleGridClick(ServerPlayerAccessor sp, int cellX, int cellY, boolean rotated, boolean shift) { handleGridClickInner(cellX, cellY, rotated, shift); persistEquipped(); }
     private void handleGridClickInner(int cellX, int cellY, boolean rotated, boolean shift) {
         if (!player.isAlive() || player.isSpectator()) return;
+        if (!equipInSync()) return; // reload/swap changed the worn container: do not act on the stale copy
         ItemStack container = containerStack();
         if (container.isEmpty() || cellX < 0 || cellY < 0 || cellX >= cols || cellY >= rows) return;
         if (!stillValid(player)) return;
@@ -201,7 +206,9 @@ public class GridMenu extends AbstractContainerMenu {
     }
     @Override public void clicked(int slotId, int button, ClickType type, Player p) {
         if (slotId == slots.size() - 1) return; // equip sync slot is display-only
+        if (!p.level().isClientSide && !equipInSync()) return; // stale menu: no vanilla moves either
         super.clicked(slotId, button, type, p);
+        persistEquipped();
     }
     @Override public boolean canTakeItemForPickAll(ItemStack stack, Slot slot) {
         return slot.index != slots.size() - 1;

@@ -44,7 +44,7 @@ public class ChestGridScreen extends AbstractContainerScreen<ChestGridMenu> {
     @Override protected void renderBg(GuiGraphics g, float partial, int mouseX, int mouseY) {
         int x0 = leftPos, y0 = topPos, cell = ChestGridMenu.CELL;
         g.fill(x0, y0, x0 + imageWidth, y0 + imageHeight, 0xE0101418);
-        g.drawString(font, title, x0 + 8, y0 + 5, 0xE8E8E8, false);
+        // title drawn by renderLabels (custom container name included)
         // Search status, top right; progress bar under the title.
         int revealed = menu.revealedCount(), total = menu.totalCount();
         String status = menu.isFullySearched()
@@ -85,21 +85,24 @@ public class ChestGridScreen extends AbstractContainerScreen<ChestGridMenu> {
         }
         // Overflow strip.
         int stripCap = menu.cols * ChestGridMenu.STRIP_ROWS;
-        String stripLabel = "Overflow" + (overflowTotal > stripCap
-            ? " (+" + (overflowTotal - stripCap) + " more)" : "");
+        int pages = menu.stripPages();
+        String stripLabel = "Overflow" + (pages > 1
+            ? "  page " + (menu.stripPage() + 1) + "/" + pages + "   < >" : "");
         g.drawString(font, stripLabel, x0 + ChestGridMenu.GRID_X, y0 + menu.stripLabelY(), 0xFF9FB4C8, false);
         for (int y = 0; y < ChestGridMenu.STRIP_ROWS; y++) for (int x = 0; x < menu.cols; x++) {
             int cx = x0 + ChestGridMenu.GRID_X + x * cell, cy = y0 + menu.stripY() + y * cell;
             g.fill(cx, cy, cx + 17, cy + 17, 0xFF181E26);
             g.renderOutline(cx, cy, 17, 17, 0xFF2E3947);
         }
-        int ordinal = 0;
+        int seen = 0;
+        int pageStart = menu.stripPage() * stripCap;
         for (ChestGridMenu.Placement p : placements) {
             if (p.rect() != null) continue;
+            int ordinal = seen++ - pageStart;
+            if (ordinal < 0) continue;
             if (ordinal >= stripCap) break;
             int cx = x0 + ChestGridMenu.GRID_X + (ordinal % menu.cols) * cell;
             int cy = y0 + menu.stripY() + (ordinal / menu.cols) * cell;
-            ordinal++;
             if (menu.isRevealed(p.slot())) {
                 ItemStack stack = menu.stackAt(p.slot());
                 g.fill(cx, cy, cx + 17, cy + 17, 0xFF2A3644);
@@ -143,7 +146,8 @@ public class ChestGridScreen extends AbstractContainerScreen<ChestGridMenu> {
                 if (p.rect() != null && p.rect().contains(cellPos[0], cellPos[1])) return p;
             return null;
         }
-        int ordinal = (cellPos[1] - menu.rows) * menu.cols + cellPos[0];
+        int ordinal = menu.stripPage() * menu.stripCapacity()
+            + (cellPos[1] - menu.rows) * menu.cols + cellPos[0];
         int seen = 0;
         for (ChestGridMenu.Placement p : cachedPlacements) {
             if (p.rect() != null) continue;
@@ -153,6 +157,20 @@ public class ChestGridScreen extends AbstractContainerScreen<ChestGridMenu> {
     }
 
     @Override public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        // Overflow page buttons in the strip label row ("< >" at its end).
+        if (button == 0 && menu.stripPages() > 1) {
+            int labelY = topPos + menu.stripLabelY();
+            if (mouseY >= labelY && mouseY < labelY + 10) {
+                String label = "Overflow  page " + (menu.stripPage() + 1) + "/" + menu.stripPages() + "   ";
+                int ltX = leftPos + ChestGridMenu.GRID_X + font.width(label);
+                ClickSender sender = clickSender;
+                if (sender != null && mouseX >= ltX && mouseX < ltX + font.width("<"))
+                    { sender.send(-1, 0, false); return true; }
+                if (sender != null && mouseX >= ltX + font.width("< ")
+                        && mouseX < ltX + font.width("< >"))
+                    { sender.send(-2, 0, false); return true; }
+            }
+        }
         int[] cellPos = cellAt(mouseX, mouseY);
         if (cellPos != null && button == 0) {
             ClickSender sender = clickSender;

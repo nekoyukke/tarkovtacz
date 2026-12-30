@@ -58,8 +58,15 @@ public final class MagSearch {
             };
         }
         public static Scope fromConfig() {
-            try { return fromConfig(Config.MAG_SEARCH_SCOPE.get()); }
-            catch (RuntimeException e) { return ALL; } // config not loaded yet
+            try {
+                Scope scope = fromConfig(Config.MAG_SEARCH_SCOPE.get());
+                // enableEquip=false: worn containers are inert storage
+                // (unequip with Shift+N/B to reach them), so the equipped
+                // scope is dropped from search and return alike.
+                if (!Config.ENABLE_EQUIP.get() && scope.includesEquipped())
+                    scope = scope == ALL ? CONTAINERS : INVENTORY;
+                return scope;
+            } catch (RuntimeException e) { return ALL; } // config not loaded yet
         }
     }
 
@@ -128,14 +135,19 @@ public final class MagSearch {
             player.getOffhandItem(), offScore, priority(LocationKind.OFFHAND, null), order[0]++));
         if (scope.includesCarried()) {
             for (int i = 0; i < items.size(); i++)
-                scanContainer(items.get(i), LocationKind.CARRIED_CONTAINER, i, prof, caliber, allowEmpty, out, order);
-            scanContainer(player.getOffhandItem(), LocationKind.CARRIED_CONTAINER, -1,
+                scanContainer(player, items.get(i), LocationKind.CARRIED_CONTAINER, i, prof, caliber, allowEmpty, out, order);
+            scanContainer(player, player.getOffhandItem(), LocationKind.CARRIED_CONTAINER, -1,
                 prof, caliber, allowEmpty, out, order);
         }
         if (scope.includesEquipped()) {
-            for (PlayerData.EquipSlot slot : PlayerData.EquipSlot.values())
-                scanContainer(PlayerData.get(player, slot), LocationKind.EQUIPPED_CONTAINER, -1,
+            for (PlayerData.EquipSlot slot : PlayerData.EquipSlot.values()) {
+                ItemStack worn = PlayerData.get(player, slot);
+                // Re-place grown guns before indexing placements, and write
+                // back so extract() sees the same indices.
+                if (sanitizeContainer(player, worn)) PlayerData.set(player, slot, worn);
+                scanContainer(player, worn, LocationKind.EQUIPPED_CONTAINER, -1,
                     prof, caliber, allowEmpty, out, order, slot);
+            }
         }
         out.sort(Comparator.comparingInt(Candidate::rounds).reversed()
             .thenComparingInt(Candidate::priority)
@@ -154,12 +166,22 @@ public final class MagSearch {
         return findBest(player, gun, prof, allowEmpty, Scope.fromConfig());
     }
 
-    private static void scanContainer(ItemStack container, LocationKind kind, int inventorySlot,
+    /** GridStore.sanitize with eject-to-player; true when NBT changed. */
+    static boolean sanitizeContainer(ServerPlayer player, ItemStack container) {
+        if (!(container.getItem() instanceof ContainerItem ci) || ci.secure) return false;
+        boolean changed = GridStore.sanitize(container, ci.cols, ci.rows, stack -> {
+            if (!player.getInventory().add(stack) && !stack.isEmpty()) player.drop(stack, false);
+        });
+        if (changed) player.getInventory().setChanged();
+        return changed;
+    }
+    private static void scanContainer(ServerPlayer player, ItemStack container, LocationKind kind, int inventorySlot,
                                       Profile prof, String caliber, boolean allowEmpty,
                                       List<Candidate> out, int[] order) {
-        scanContainer(container, kind, inventorySlot, prof, caliber, allowEmpty, out, order, null);
+        if (kind == LocationKind.CARRIED_CONTAINER) sanitizeContainer(player, container);
+        scanContainer(player, container, kind, inventorySlot, prof, caliber, allowEmpty, out, order, null);
     }
-    private static void scanContainer(ItemStack container, LocationKind kind, int inventorySlot,
+    private static void scanContainer(ServerPlayer player, ItemStack container, LocationKind kind, int inventorySlot,
                                       Profile prof, String caliber, boolean allowEmpty,
                                       List<Candidate> out, int[] order, PlayerData.EquipSlot equippedSlot) {
         if (!(container.getItem() instanceof ContainerItem ci) || ci.secure) return;
@@ -288,6 +310,7 @@ public final class MagSearch {
                 ItemStack container = PlayerData.get(player, slot);
                 if (PlayerData.slotOf(container) != slot) continue;
                 ContainerItem ci = (ContainerItem) container.getItem();
+                sanitizeContainer(player, container);
                 int leftover = GridStore.insert(container, ci.cols, ci.rows, mag);
                 if (leftover >= mag.getCount()) continue; // nothing inserted: discard copy
                 if (!PlayerData.set(player, slot, container)) continue; // cannot persist: try next
@@ -303,6 +326,7 @@ public final class MagSearch {
                 for (ItemStack container : all) {
                     if (PlayerData.slotOf(container) != kind) continue;
                     ContainerItem ci = (ContainerItem) container.getItem();
+                    sanitizeContainer(player, container);
                     int leftover = GridStore.insert(container, ci.cols, ci.rows, mag);
                     if (leftover >= mag.getCount()) continue;
                     player.getInventory().setChanged();
@@ -364,7 +388,12 @@ public final class MagSearch {
         if (!(container.getItem() instanceof ContainerItem ci) || ci.secure) return false;
         List<GridStore.Placement> placements = GridStore.load(container);
         if (removeIndex >= 0 && removeIndex < placements.size()) placements.remove(removeIndex);
+        // Judge against the repaired layout (grown guns re-placed) without
+        // mutating anything: this is a read-only pre-check.
+        List<GridMath.Rect> repaired = new ArrayList<>();
+        for (GridMath.Rect r : GridMath.repair(ci.cols, ci.rows, GridStore.rects(placements)))
+            if (r != null) repaired.add(r);
         int[] size = ItemSizes.sizeOf(mag);
-        return GridMath.findSpot(ci.cols, ci.rows, GridStore.rects(placements), size[0], size[1]) != null;
+        return GridMath.findSpot(ci.cols, ci.rows, repaired, size[0], size[1]) != null;
     }
 }

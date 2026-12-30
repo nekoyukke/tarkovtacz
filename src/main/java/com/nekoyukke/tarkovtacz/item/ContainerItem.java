@@ -21,7 +21,10 @@ public class ContainerItem extends Item {
     }
     @Override public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
         ItemStack stack = player.getItemInHand(hand);
-        // Shift+right-click: wear rig/backpack (swap with currently worn one).
+        // Shift+right-click: wear rig/backpack (swap with currently worn
+        // one). With enableEquip=false the gesture falls through to opening
+        // the grid instead (worn containers stay worn and can be removed
+        // with Shift+N/B; magazine search ignores the equipped scope).
         if (player.isShiftKeyDown() && Config.ENABLE_EQUIP.get()
                 && com.nekoyukke.tarkovtacz.player.PlayerData.isEquippable(stack)) {
             if (!level.isClientSide && player instanceof ServerPlayer sp
@@ -33,6 +36,11 @@ public class ContainerItem extends Item {
         }
         if (!Config.ENABLE_GRID.get()) return InteractionResultHolder.pass(stack);
         if (!level.isClientSide && player instanceof ServerPlayer sp) {
+            if (stack.getCount() > 1) { // corrupt stack: open one, return the rest
+                ItemStack excess = stack.copy(); excess.setCount(stack.getCount() - 1);
+                stack.setCount(1);
+                com.nekoyukke.tarkovtacz.TarkovTacz.giveOrDrop(sp, excess);
+            }
             // Reissue every open: copied stacks (creative pick-block etc.) share the old UUID
             // and would open whichever duplicate the menu scan finds first.
             stack.getOrCreateTag().putUUID("tarkovtacz_uuid", UUID.randomUUID());

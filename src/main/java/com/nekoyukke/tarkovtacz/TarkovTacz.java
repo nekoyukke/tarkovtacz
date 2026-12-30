@@ -97,6 +97,16 @@ public class TarkovTacz {
         AmmoTypes.ensureLoaded(net.minecraftforge.fml.loading.FMLPaths.CONFIGDIR.get()
             .resolve("tarkovtacz").resolve("ammo_types.json"));
         bus.addListener(this::commonSetup);
+        // Medical/weight config values are applied on load/reload only,
+        // not re-applied every 10 ticks per player.
+        bus.addListener((net.minecraftforge.fml.event.config.ModConfigEvent e) -> {
+            try {
+                Events.applyMedicalConfig();
+                var server = net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer();
+                if (server != null)
+                    for (var sp : server.getPlayerList().getPlayers()) Events.syncStatus(sp);
+            } catch (Exception ignored) { /* config not ready yet; login applies it */ }
+        });
         net.minecraftforge.common.MinecraftForge.EVENT_BUS.register(Events.class);
         if (net.minecraftforge.fml.loading.FMLEnvironment.dist.isClient()) {
             ModLoadingContext.get().registerConfig(ModConfig.Type.CLIENT, Config.CLIENT_SPEC);

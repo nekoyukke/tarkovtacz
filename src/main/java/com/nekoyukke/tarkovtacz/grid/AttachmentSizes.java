@@ -74,18 +74,23 @@ public final class AttachmentSizes {
     }
 
     /**
-     * Width bonus for one installed attachment. Keyword (substring of the id
-     * path, longest match) beats the type entry; no match = 0.
-     * Note "long" is a plain substring: an id like "belong_..." would match.
+     * Width bonus for one installed attachment. Keyword beats the type
+     * entry; no match = 0. Keywords match whole id tokens (split on
+     * '_'/'-') or a token prefix, never a bare substring: "long" matches
+     * long_barrel / longbarrel but not belong_x, and long_suppressor
+     * counts once (longest keyword wins), not long+suppressor stacked.
      */
     public static int bonusFor(AttachmentType type, String attachmentId, Map<String, Integer> table) {
         if (type == null || type == AttachmentType.NONE || table == null || table.isEmpty()) return 0;
         if (isEmptyAttachmentId(attachmentId)) return 0;
         String path = attachmentId.substring(attachmentId.lastIndexOf(':') + 1).toLowerCase(Locale.ROOT);
+        String[] tokens = path.split("[_\\-]+");
         String bestKey = null;
         for (String key : table.keySet()) {
             if (TYPE_KEYS.contains(key)) continue;
-            if (path.contains(key) && (bestKey == null || key.length() > bestKey.length())) bestKey = key;
+            boolean hit = false;
+            for (String token : tokens) if (token.equals(key) || token.startsWith(key)) { hit = true; break; }
+            if (hit && (bestKey == null || key.length() > bestKey.length())) bestKey = key;
         }
         if (bestKey != null) return table.get(bestKey);
         return table.getOrDefault(type.name().toLowerCase(Locale.ROOT), 0);
@@ -138,8 +143,13 @@ public final class AttachmentSizes {
         int sum = 0;
         for (AttachmentType type : COUNTED) {
             ResourceLocation id;
-            try { id = gun.getAttachmentId(gunStack, type); }
-            catch (RuntimeException e) { continue; } // corrupt attachment NBT: treat as none
+            try {
+                id = gun.getAttachmentId(gunStack, type);
+                // Built-in attachments (e.g. VSS integral suppressor) are
+                // already part of the gun's base footprint: never counted.
+                ResourceLocation builtin = gun.getBuiltInAttachmentId(gunStack, type);
+                if (id != null && id.equals(builtin)) continue;
+            } catch (RuntimeException e) { continue; } // corrupt attachment NBT: treat as none
             sum += bonusFor(type, id == null ? null : id.toString(), table);
         }
         return Math.max(-2, Math.min(6, sum));

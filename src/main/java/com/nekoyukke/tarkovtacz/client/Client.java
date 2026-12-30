@@ -101,19 +101,20 @@ public final class Client {
         int y = h - 42;
         if (Net.clientWeightKg >= 0) {
             String text = String.format("%.1f kg", Net.clientWeightKg);
-            int color = Net.clientWeightKg >= 60 ? 0xFF5555 : Net.clientWeightKg >= 25 ? 0xFFCC55 : 0xAAAAAA;
+            int color = Net.clientWeightKg >= Net.clientWeightHardKg ? 0xFF5555
+                : Net.clientWeightKg >= Net.clientWeightSoftKg ? 0xFFCC55 : 0xAAAAAA;
             g.drawString(mc.font, text, w - mc.font.width(text) - 8, y, color, true);
             y -= 11;
         }
         float[] hp = Net.clientBodyHp;
-        if (hp != null && hp.length == 7) {
+        if (hp != null && hp.length == 7 && hp[0] >= 0) { // hp[0] < 0: limb system disabled
             String[] labels = {"HD", "TH", "ST", "AL", "AR", "LL", "LR"};
             float[] max = {35, 85, 70, 60, 60, 65, 65};
             StringBuilder sb = new StringBuilder();
             boolean anyDamage = false;
             for (int i = 0; i < 7; i++) {
                 if (hp[i] < max[i] - 0.5) anyDamage = true;
-                sb.append(labels[i]).append((int) Math.ceil(hp[i]));
+                sb.append(labels[i]).append(hp[i] > 0 ? Math.max(1, (int) Math.floor(hp[i])) : 0);
                 if ((Net.clientBleedMask & (1 << i)) != 0) sb.append("~");
                 if ((Net.clientFractureMask & (1 << i)) != 0) sb.append("x");
                 if (i < 6) sb.append(" ");
@@ -204,6 +205,9 @@ public final class Client {
         reloadKeyWasDown = false; magReloadUntilTick = -1;
         AmmoTypes.restoreLocal(); // server-synced definitions must not leak into singleplayer
         Net.clientWeightKg = -1; Net.clientBodyHp = null; Net.clientBleedMask = 0; Net.clientFractureMask = 0;
+        Net.clientPainkillerTicks = 0;
+        Net.clientEquippedRig = ItemStack.EMPTY; Net.clientEquippedBackpack = ItemStack.EMPTY;
+        Net.clientMedkitHeal = -1; Net.clientMedkitMaxCharges = -1; Net.clientPainkillerDurationTicks = -1;
     }
     @SubscribeEvent public static void clientTick(TickEvent.ClientTickEvent e) {
         if (e.phase != TickEvent.Phase.END) return;
@@ -234,16 +238,30 @@ public final class Client {
         if (GunState.jam(gun) != null) return;
         String caliber = TarkovTacz.indexOf(gun).map(i -> String.valueOf(i.getGunData().getAmmoId())).orElse(null);
         boolean hasLoose = false, hasMag = false;
-        java.util.List<ItemStack> scan = new java.util.ArrayList<>(player.getInventory().items);
-        scan.add(player.getOffhandItem()); // server searches offhand too: client detection must match
-        java.util.List<ItemStack> scanAll = new java.util.ArrayList<>(scan);
-        for (ItemStack s : scan)
-            if (s.getItem() instanceof com.nekoyukke.tarkovtacz.item.ContainerItem)
-                for (var pl : GridStore.load(s)) scanAll.add(pl.stack);
-        for (ItemStack s : scanAll) {
+        // Mirror the server's MagSearch scope exactly: pockets always,
+        // carried containers / worn rig+backpack per magazineSearchScope
+        // (equipped contents arrive via StatusSync), secure pouch never.
+        // Loose ammo only counts in pockets: TaCZ's canReload cannot see
+        // container contents, so container loose ammo must not suppress
+        // the magazine path.
+        MagSearch.Scope scope = MagSearch.Scope.fromConfig();
+        java.util.List<ItemStack> pockets = new java.util.ArrayList<>(player.getInventory().items);
+        pockets.add(player.getOffhandItem());
+        java.util.List<ItemStack> magScan = new java.util.ArrayList<>(pockets);
+        if (scope.includesCarried())
+            for (ItemStack s : pockets)
+                if (s.getItem() instanceof com.nekoyukke.tarkovtacz.item.ContainerItem ci && !ci.secure)
+                    for (var pl : GridStore.load(s)) magScan.add(pl.stack);
+        if (scope.includesEquipped())
+            for (ItemStack worn : new ItemStack[]{Net.clientEquippedRig, Net.clientEquippedBackpack})
+                if (worn != null && worn.getItem() instanceof com.nekoyukke.tarkovtacz.item.ContainerItem)
+                    for (var pl : GridStore.load(worn)) magScan.add(pl.stack);
+        for (ItemStack s : pockets) {
             var a = com.tacz.guns.api.item.IAmmo.getIAmmoOrNull(s);
             if (a != null && a.isAmmoOfGun(gun, s)) hasLoose = true;
             if (s.getItem() instanceof com.tacz.guns.api.item.IAmmoBox box && box.isAmmoBoxOfGun(gun, s)) hasLoose = true;
+        }
+        for (ItemStack s : magScan) {
             if (s.getItem() instanceof com.nekoyukke.tarkovtacz.item.MagazineItem
                     && !GunState.queue(s).isEmpty()
                     && FamilyTable.fits(GunState.magFamily(s), GunState.magAmmoId(s), false, prof.family, caliber))
@@ -275,7 +293,8 @@ public final class Client {
         @Override protected void renderBg(GuiGraphics g, float partial, int mouseX, int mouseY) {
             int x0 = leftPos, y0 = topPos;
             g.fill(x0, y0, x0 + imageWidth, y0 + imageHeight, 0xE0101418);
-            g.drawString(font, title, x0 + 8, y0 + 5, 0xE8E8E8, false);
+            // title/inventory labels are drawn by renderLabels; drawing
+            // them here too double-rendered the title.
             // grid cells
             for (int y = 0; y < menu.rows; y++) for (int x = 0; x < menu.cols; x++) {
                 int cx = x0 + GridMenu.GRID_X + x * GridMenu.CELL, cy = y0 + GridMenu.GRID_Y + y * GridMenu.CELL;

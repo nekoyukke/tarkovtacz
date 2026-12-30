@@ -281,6 +281,14 @@ public final class Weights {
     public record PenaltyParams(double softKg, double hardKg, double maxSpeedPenalty,
                                 double maxJumpPenalty, double maxHungerMul) {
         public static final PenaltyParams DEFAULT = new PenaltyParams(20, 55, 0.45, 0.5, 3.0);
+        /** Normalize soft>hard (swapped) / soft==hard (1kg ramp) so a
+         *  misconfigured pair cannot create a penalty cliff. */
+        public PenaltyParams {
+            if (Double.isNaN(softKg)) softKg = 0;
+            if (Double.isNaN(hardKg)) hardKg = softKg + 1;
+            if (hardKg < softKg) { double t = softKg; softKg = hardKg; hardKg = t; }
+            if (hardKg <= softKg) hardKg = softKg + 1;
+        }
     }
 
     /** 0 at/below soft, 1 at/above hard, linear between. Pure. */
@@ -316,7 +324,12 @@ public final class Weights {
     /** Total weight of a stack, count included. */
     public static double weightOf(ItemStack stack) {
         if (stack == null || stack.isEmpty()) return 0;
-        return unitWeightKg(stack) * Math.max(0, stack.getCount());
+        int count = Math.max(0, stack.getCount());
+        // Corrupt count>1 container: contents exist once, only the shell
+        // weight repeats (contents must not be double-counted).
+        if (count > 1 && stack.getItem() instanceof ContainerItem ci)
+            return unitWeightKg(stack) + (count - 1) * (ci.secure ? 0.5 : 0.6 + ci.cols * ci.rows * 0.02);
+        return unitWeightKg(stack) * count;
     }
 
     /** Weight of one item in the stack (container contents included). */
@@ -436,13 +449,17 @@ public final class Weights {
             else if (tag.contains("Items", Tag.TAG_LIST))
                 items = tag.getList("Items", Tag.TAG_COMPOUND);
             if (items == null) return 0;
-            for (int i = 0; i < items.size(); i++) {
+            // Cap parsed entries: a crafted shulker/bundle Items list must
+            // not stall the tick (legit containers hold <=27 / bundle cap).
+            for (int i = 0; i < Math.min(items.size(), 256); i++) {
                 ItemStack s = ItemStack.of(items.getCompound(i));
                 if (!s.isEmpty()) contents.add(s);
             }
         }
-        for (ItemStack s : contents)
+        for (ItemStack s : contents) {
+            if (nodes[0] > MAX_NODES) break;
             total += unitWeight(s, depth + 1, nodes) * Math.max(0, s.getCount());
+        }
         return total;
     }
 }

@@ -122,7 +122,11 @@ public final class PlayerData {
             return true;
         }
         if (slotOf(stack) != slot) return false;
-        root(player, true).put(slot.key, stack.save(new CompoundTag()));
+        // A worn container is exactly one item; corrupt count>1 stacks are
+        // normalized to 1 here (callers that hold the excess, e.g.
+        // swapWithHand, hand it back separately so nothing vanishes).
+        ItemStack one = stack.copy(); one.setCount(1);
+        root(player, true).put(slot.key, one.save(new CompoundTag()));
         return true;
     }
 
@@ -155,9 +159,22 @@ public final class PlayerData {
         ItemStack held = player.getItemInHand(hand);
         EquipSlot slot = slotOf(held);
         if (slot == null) return false;
-        ItemStack prev = swap(player, slot, held);
+        // Corrupt count>1: wear one, the remainder stays in hand and the
+        // previously worn container goes to inventory/drop, never vanishes.
+        ItemStack excess = ItemStack.EMPTY;
+        ItemStack wear = held;
+        if (held.getCount() > 1) {
+            wear = held.copy(); wear.setCount(1);
+            excess = held.copy(); excess.setCount(held.getCount() - 1);
+        }
+        ItemStack prev = swap(player, slot, wear);
         if (prev == null) return false; // cannot happen: slotOf matched
-        player.setItemInHand(hand, prev);
+        if (!excess.isEmpty()) {
+            player.setItemInHand(hand, excess);
+            if (!prev.isEmpty() && !player.getInventory().add(prev)) player.drop(prev, false);
+        } else {
+            player.setItemInHand(hand, prev);
+        }
         player.getInventory().setChanged();
         return true;
     }
@@ -224,7 +241,12 @@ public final class PlayerData {
         List<ItemStack> out = new ArrayList<>(2);
         for (EquipSlot slot : EquipSlot.values()) {
             ItemStack s = clear(player, slot);
-            if (!s.isEmpty()) out.add(s);
+            if (s.isEmpty()) continue;
+            if (s.getCount() > 1) { // corrupt count: split, drop every copy
+                ItemStack excess = s.copy(); excess.setCount(s.getCount() - 1);
+                s.setCount(1);
+                out.add(s); out.add(excess);
+            } else out.add(s);
         }
         return out;
     }
