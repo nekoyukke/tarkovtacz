@@ -62,7 +62,7 @@ public final class MagazineRenderer extends BlockEntityWithoutLevelRenderer {
 
     private static boolean enabled() {
         try { return Config.RENDER_MAGAZINE_3D.get(); }
-        catch (Exception e) { return true; } // client config not loaded yet
+        catch (Exception e) { return false; } // client config not loaded yet: 2D is the default
     }
 
     @Override

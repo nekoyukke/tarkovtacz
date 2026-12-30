@@ -3,7 +3,7 @@ loaderVersion="[47,)"
 license="MIT"
 [[mods]]
 modId="tarkovtacz"
-version="1.5.2"
+version="1.5.3"
 displayName="TaCZ Tarkov Grid & Magazines"
 authors="nekoyukke"
 description="Tarkov-style grid containers, magazine families, bullet-head types and jams as a control layer over TaCZ and its gunpacks. Does not modify gunpack files."

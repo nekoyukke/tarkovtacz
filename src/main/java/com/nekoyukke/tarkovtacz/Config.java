@@ -57,11 +57,14 @@ public final class Config {
         cb.pop();
         cb.push("rendering");
         RENDER_MAGAZINE_3D = cb.comment(
-            "Render magazine items as a 3D curved box magazine (shape follows family/capacity,",
-            "loaded magazines show a cartridge in the feed lips and a witness strip; the strip",
-            "is quantized to the magazine-check buckets while unchecked).",
-            "Set to false to use the flat 2D magazine texture instead.")
-            .define("renderMagazine3d", true);
+            "Magazine items use the flat 2D pixel-art texture by default.",
+            "Set to true to opt in to the experimental 3D curved box magazine renderer",
+            "(shape follows family/capacity, loaded magazines show a cartridge in the",
+            "feed lips and a witness strip quantized to the magazine-check buckets).",
+            "Note: the old renderMagazine3d key (default true in v1.5.1-v1.5.2) is",
+            "ignored; this renamed key defaults to false so existing installs return",
+            "to the 2D texture.")
+            .define("renderMagazine3dOptIn", false);
         cb.pop();
         CLIENT_SPEC = cb.build();
     }
