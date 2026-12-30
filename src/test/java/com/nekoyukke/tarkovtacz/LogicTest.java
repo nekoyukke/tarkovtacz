@@ -1052,6 +1052,31 @@ class LogicTest {
         assertTrue(MagazineRenderMath.shape("p90", 50, false).width() > stanag30.width());
         assertNotEquals(stanag30.bodyColor(), MagazineRenderMath.shape("", 30, true).bodyColor());
     }
+    @Test void magazineSpineAndDetailColors() {
+        var stanag = MagazineRenderMath.shape("stanag", 30, false);
+        var ak = MagazineRenderMath.shape("ak545", 30, false);
+        // STANAG: straight upper half, curve only below; AK curves from top.
+        assertEquals(0.0, MagazineRenderMath.spineOffset(
+            stanag.curve(), stanag.straightFraction(), 0.3), 1e-9);
+        assertTrue(MagazineRenderMath.spineOffset(ak.curve(), ak.straightFraction(), 0.3) > 0.02);
+        assertEquals(stanag.curve(), MagazineRenderMath.spineOffset(
+            stanag.curve(), stanag.straightFraction(), 1.0), 1e-9);
+        assertEquals(0.0, MagazineRenderMath.spineAngleDeg(
+            stanag.curve(), stanag.straightFraction(), 0.7, 0.2), 1e-9);
+        // Capacity band separates standard / 40 / 60 / drum.
+        int band30 = stanag.baseStripeColor();
+        int band40 = MagazineRenderMath.shape("stanag", 40, false).baseStripeColor();
+        int band60 = MagazineRenderMath.shape("stanag", 60, false).baseStripeColor();
+        int band100 = MagazineRenderMath.shape("stanag", 100, false).baseStripeColor();
+        assertNotEquals(band30, band40);
+        assertNotEquals(band40, band60);
+        assertNotEquals(band60, band100);
+        // Lacquered-steel AK case vs brass STANAG case; follower styles.
+        assertNotEquals(ak.caseColor(), stanag.caseColor());
+        assertNotEquals(ak.followerColor(), stanag.followerColor());
+        assertTrue(MagazineRenderMath.shape("g36", 30, false).window());
+        assertFalse(stanag.window());
+    }
     @Test void magazineWitnessStripRespectsCheck() {
         assertEquals(0.0, MagazineRenderMath.indicatorFraction(0, 30, false), 1e-9);
         assertEquals(10.0 / 30.0, MagazineRenderMath.indicatorFraction(10, 30, true), 1e-9);

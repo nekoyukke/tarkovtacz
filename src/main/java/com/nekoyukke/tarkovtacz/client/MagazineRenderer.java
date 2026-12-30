@@ -104,61 +104,161 @@ public final class MagazineRenderer extends BlockEntityWithoutLevelRenderer {
         int body = worn(shape.bodyColor(), condition);
         int accent = worn(shape.accentColor(), condition);
         int rib = shade(body, 0.82);
+        double straight = shape.straightFraction();
+
+        if (shape.drum()) {
+            drawDrum(vc, pose, shape, family, count, fill, blank,
+                     w, d, len, x0, top, body, accent, rib, condition, light, overlay);
+            return;
+        }
 
         int segments = 8;
         for (int i = 0; i < segments; i++) {
             double t = (i + 0.5) / segments;
-            double cx = x0 + curve * t * t;
+            double cx = x0 + MagazineRenderMath.spineOffset(curve, straight, t);
             double cy = top - len * t;
-            float angle = (float) Math.toDegrees(Math.atan2(2.0 * curve * t, len));
+            float angle = (float) MagazineRenderMath.spineAngleDeg(curve, straight, len, t);
             double segH = len / segments * 1.10;
             box(vc, pose, cx, cy, 0.5, w, segH, d, angle, body, light, overlay);
-            // Witness strip on the front face, filled from the base up.
             if (!blank) {
                 boolean filled = count > 0 && (1.0 - t) <= fill + 1e-9;
+                // Witness strip/window on the front face, filled from the
+                // base up. Translucent polymer bodies get a wider window.
+                double stripW = shape.window() ? w * 0.34 : Math.max(0.035, w * 0.13);
+                double stripX = shape.window() ? cx : cx - w * 0.30;
                 int strip = filled ? 0xD8A84E : 0x1C1E20;
-                box(vc, pose, cx - w * 0.30, cy, 0.5 + d / 2.0 + 0.004,
-                    Math.max(0.035, w * 0.13), segH * 0.92, 0.008, angle, strip, light, overlay);
+                box(vc, pose, stripX, cy, 0.5 + d / 2.0 + 0.004,
+                    stripW, segH * 0.92, 0.008, angle, strip, light, overlay);
+                // Witness holes down the other side: brass shows through
+                // where a round sits at that height, dark where it does
+                // not. Same quantized fill as the strip, so unchecked
+                // magazines leak nothing extra.
+                if (i % 2 == 1) {
+                    int hole = filled ? shape.caseColor() : 0x141618;
+                    box(vc, pose, cx + w * 0.32, cy, 0.5 + d / 2.0 + 0.004,
+                        Math.max(0.032, w * 0.13), segH * 0.42, 0.008, angle, hole, light, overlay);
+                }
             }
-            // Horizontal ribs between segments.
-            if (i > 0 && i % 2 == 0) {
+            // Horizontal ribs between segments (smooth 9mm/pistol sticks
+            // get fewer, ribbed rifle bodies get the full set).
+            boolean ribbed = !shape.pistol()
+                && !family.equals("mp5") && !family.equals("mp9") && !family.equals("pp2000");
+            if (i > 0 && i % 2 == 0 && (ribbed || i == 4)) {
                 double rt = (double) i / segments;
-                double rx = x0 + curve * rt * rt;
+                double rx = x0 + MagazineRenderMath.spineOffset(curve, straight, rt);
                 double ry = top - len * rt;
-                float rAngle = (float) Math.toDegrees(Math.atan2(2.0 * curve * rt, len));
+                float rAngle = (float) MagazineRenderMath.spineAngleDeg(curve, straight, len, rt);
                 box(vc, pose, rx, ry, 0.5, w * 1.05, 0.020, d * 1.05, rAngle, rib, light, overlay);
             }
         }
 
-        // Baseplate.
+        // Baseplate with an engraved line and the capacity band. Pistol
+        // magazines get a thicker rubber base pad instead.
         double bx = x0 + curve;
         double by = top - len;
-        float baseAngle = (float) Math.toDegrees(Math.atan2(2.0 * curve, len));
-        box(vc, pose, bx, by - 0.018, 0.5, w * 1.10, 0.045, d * 1.12, baseAngle, accent, light, overlay);
+        float baseAngle = (float) MagazineRenderMath.spineAngleDeg(curve, straight, len, 1.0);
+        if (shape.pistol()) {
+            box(vc, pose, bx, by - 0.026, 0.5, w * 1.16, 0.062, d * 1.18, baseAngle, accent, light, overlay);
+        } else {
+            box(vc, pose, bx, by - 0.018, 0.5, w * 1.10, 0.045, d * 1.12, baseAngle, accent, light, overlay);
+        }
+        box(vc, pose, bx, by - 0.018, 0.5 + d * 0.56 + 0.004, w * 0.92, 0.016, 0.008,
+            baseAngle, worn(shape.baseStripeColor(), condition), light, overlay);
 
-        // Feed neck and lips.
+        drawFeedEnd(vc, pose, shape, family, count, blank,
+                    x0, top, w, d, accent, rib, light, overlay);
+    }
+
+    /** Feed neck, lip rails with inward claws, and cartridge or follower. */
+    private void drawFeedEnd(VertexConsumer vc, PoseStack pose,
+                             MagazineRenderMath.Shape shape, String family,
+                             int count, boolean blank, double x0, double top,
+                             double w, double d, int accent, int rib,
+                             int light, int overlay) {
         box(vc, pose, x0, top + 0.030, 0.5, w * 0.74, 0.085, d * 0.82, 0, accent, light, overlay);
+        // Lip rails plus thinner claws angled in over the cartridge.
+        int lipMetal = shade(rib, 1.18);
         box(vc, pose, x0 - w * 0.24, top + 0.082, 0.5, w * 0.20, 0.035, d * 0.86, 0, rib, light, overlay);
         box(vc, pose, x0 + w * 0.24, top + 0.082, 0.5, w * 0.20, 0.035, d * 0.86, 0, rib, light, overlay);
+        box(vc, pose, x0 - w * 0.155, top + 0.104, 0.5, w * 0.13, 0.016, d * 0.80, -14, lipMetal, light, overlay);
+        box(vc, pose, x0 + w * 0.155, top + 0.104, 0.5, w * 0.13, 0.016, d * 0.80, 14, lipMetal, light, overlay);
 
         if (count > 0) {
-            // Cartridge sitting in the feed lips: brass case + copper tip.
-            // 5.45 reads slimmer/longer, 9mm shorter and blunter.
+            // Cartridge in the feed lips: rim band, case, shoulder, tip.
+            // 5.45 reads slimmer/longer, 9mm shorter and blunter, .50 AE
+            // and 12.7 stubby and fat.
             double cw = w * 0.40;
             double cd = d * 0.52;
-            double caseH = 0.085, tipW = 0.72, tipH = 0.045;
+            double caseH = 0.078, tipW = 0.72, tipH = 0.042;
             if (family.equals("ak545")) { cw *= 0.86; caseH = 0.095; tipW = 0.58; tipH = 0.055; }
             else if (family.equals("mp5") || family.equals("mp9") || family.equals("pp2000")
-                    || family.equals("glock")) { caseH = 0.062; tipW = 0.86; tipH = 0.034; }
-            box(vc, pose, x0, top + 0.062 + caseH / 2, 0.5, cw, caseH, cd, 0, 0xC9973F, light, overlay);
-            box(vc, pose, x0, top + 0.062 + caseH + tipH / 2, 0.5, cw * tipW, tipH, cd * 0.78, 0, 0xB87333, light, overlay);
-            box(vc, pose, x0, top + 0.062 + caseH + tipH + 0.017, 0.5, cw * tipW * 0.55, 0.034, cd * 0.46, 0, 0xA85F2A, light, overlay);
+                    || family.equals("glock") || family.equals("mp443") || family.equals("qsz92")) {
+                caseH = 0.062; tipW = 0.86; tipH = 0.034;
+            } else if (family.equals("deagle") || family.equals("ash12") || family.equals("ak50")) {
+                cw *= 1.18; caseH = 0.070; tipW = 0.82; tipH = 0.040;
+            } else if (family.equals("fn57") || family.equals("mp7") || family.equals("ucp")) {
+                cw *= 0.78; caseH = 0.088; tipW = 0.55; tipH = 0.050;
+            }
+            double y = top + 0.058;
+            box(vc, pose, x0, y + 0.007, 0.5, cw * 1.08, 0.014, cd * 1.06, 0,
+                shade(shape.caseColor(), 0.78), light, overlay); // rim/extractor groove
+            box(vc, pose, x0, y + 0.014 + caseH / 2, 0.5, cw, caseH, cd, 0,
+                shape.caseColor(), light, overlay);
+            box(vc, pose, x0, y + 0.014 + caseH + 0.008, 0.5, cw * 0.84, 0.016, cd * 0.88, 0,
+                shade(shape.caseColor(), 1.10), light, overlay); // shoulder/neck
+            box(vc, pose, x0, y + 0.030 + caseH + tipH / 2, 0.5, cw * tipW, tipH, cd * 0.78, 0,
+                shape.tipColor(), light, overlay);
+            box(vc, pose, x0, y + 0.030 + caseH + tipH + 0.015, 0.5, cw * tipW * 0.55, 0.030, cd * 0.46, 0,
+                shade(shape.tipColor(), 0.88), light, overlay);
         } else {
-            // Empty: dark mouth with the follower visible inside.
-            box(vc, pose, x0, top + 0.078, 0.5, w * 0.56, 0.018, d * 0.62, 0, 0x101214, light, overlay);
-            if (!blank)
-                box(vc, pose, x0, top + 0.088, 0.5, w * 0.46, 0.012, d * 0.50, 0, 0xC46A28, light, overlay);
+            // Empty: dark mouth with the follower plate and its centre
+            // ridge sitting up in the lips.
+            box(vc, pose, x0, top + 0.076, 0.5, w * 0.56, 0.018, d * 0.62, 0, 0x101214, light, overlay);
+            if (!blank) {
+                box(vc, pose, x0, top + 0.088, 0.5, w * 0.46, 0.014, d * 0.50, 0,
+                    shape.followerColor(), light, overlay);
+                box(vc, pose, x0, top + 0.098, 0.5, w * 0.20, 0.010, d * 0.34, 0,
+                    shade(shape.followerColor(), 1.15), light, overlay);
+            }
         }
+    }
+
+    /**
+     * Drum magazine: horizontal chord slices give a round silhouette
+     * instead of a fat box, with a hub cap, a feed tower on top and the
+     * capacity band around the rim. The witness window is a short arc
+     * segment on the front face, same quantized fill as the strip.
+     */
+    private void drawDrum(VertexConsumer vc, PoseStack pose,
+                          MagazineRenderMath.Shape shape, String family,
+                          int count, double fill, boolean blank,
+                          double w, double d, double len, double x0, double top,
+                          int body, int accent, int rib, double condition, int light, int overlay) {
+        double r = Math.min(w, len) * 0.52;
+        double cx = 0.5, cy = top - r - 0.02;
+        int slices = 7;
+        for (int i = 0; i < slices; i++) {
+            double t = (i + 0.5) / slices;              // 0 top .. 1 bottom
+            double yy = (t - 0.5) * 2.0;                // -1..1
+            double chord = 2.0 * r * Math.sqrt(Math.max(0.02, 1.0 - yy * yy));
+            double sliceH = (2.0 * r / slices) * 1.08;
+            box(vc, pose, cx, cy - yy * r, 0.5, chord, sliceH, d, 0, body, light, overlay);
+        }
+        // Rim band + hub cap on the front face.
+        box(vc, pose, cx, cy, 0.5 + d / 2.0 + 0.004, r * 1.72, 0.020, 0.008, 0,
+            worn(shape.baseStripeColor(), condition), light, overlay);
+        box(vc, pose, cx, cy, 0.5 + d / 2.0 + 0.010, r * 0.52, r * 0.52, 0.020, 0, accent, light, overlay);
+        box(vc, pose, cx, cy, 0.5 + d / 2.0 + 0.024, r * 0.20, r * 0.20, 0.016, 0, rib, light, overlay);
+        // Witness window: filled fraction of a short vertical slot.
+        if (!blank && count > 0) {
+            double slotH = r * 1.1;
+            box(vc, pose, cx + r * 0.62, cy - slotH / 2 + slotH * fill / 2,
+                0.5 + d / 2.0 + 0.004, Math.max(0.030, r * 0.14), slotH * fill, 0.008, 0,
+                0xD8A84E, light, overlay);
+        }
+        // Feed tower rising from the top of the drum.
+        drawFeedEnd(vc, pose, shape, family, count, blank,
+                    cx, cy + r - 0.045, w * 0.62, d * 0.80, accent, rib, light, overlay);
     }
 
     /** Low condition dulls and browns the finish. */

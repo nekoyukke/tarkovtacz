@@ -16,8 +16,22 @@ import java.util.Set;
 public final class MagazineRenderMath {
     private MagazineRenderMath() {}
 
+    /**
+     * @param straightFraction fraction of the length (from the feed end)
+     *        that stays straight before the spine starts sweeping sideways:
+     *        STANAG magazines are straight on top and curve below, AK
+     *        magazines curve almost from the top, pistol/MP5 sticks barely
+     *        curve at all.
+     * @param baseStripeColor capacity band painted on the baseplate, so
+     *        standard / 40 / 60 / drum read apart at a glance.
+     * @param window translucent polymer body (G36/AUG/P90): the witness
+     *        strip becomes a wide see-through window instead of a line.
+     */
     public record Shape(double width, double depth, double length, double curve,
-                        boolean drum, boolean pistol, int bodyColor, int accentColor) {}
+                        boolean drum, boolean pistol, int bodyColor, int accentColor,
+                        double straightFraction, int baseStripeColor,
+                        int caseColor, int tipColor, int followerColor,
+                        boolean window) {}
 
     private static final Set<String> PISTOL = Set.of(
         "glock", "m1911", "usp", "deagle", "qsz92", "mp443", "fn57", "ucp");
@@ -36,26 +50,28 @@ public final class MagazineRenderMath {
         boolean pistol = PISTOL.contains(fam);
         boolean drum = cap >= 75;
 
-        double width, depth, length, curve;
+        double width, depth, length, curve, straight;
         if (fam.equals("p90")) {
             // P90 magazines lie flat on top of the gun: wide, shallow, boxy.
-            width = 0.72; depth = 0.30; length = 0.46; curve = 0.03;
+            width = 0.72; depth = 0.30; length = 0.46; curve = 0.03; straight = 0.80;
         } else if (pistol) {
-            width = 0.34; depth = 0.19; length = 0.60; curve = 0.07;
+            width = 0.34; depth = 0.19; length = 0.60; curve = 0.07; straight = 0.55;
         } else if (fam.equals("mp5") || fam.equals("mp9") || fam.equals("pp2000")) {
             // 9mm stick magazines: slim and nearly straight.
-            width = 0.36; depth = 0.20; length = 0.74; curve = 0.08;
+            width = 0.36; depth = 0.20; length = 0.74; curve = 0.08; straight = 0.60;
         } else if (SMG.contains(fam)) {
-            width = 0.39; depth = 0.21; length = 0.74; curve = 0.16;
+            width = 0.39; depth = 0.21; length = 0.74; curve = 0.16; straight = 0.35;
         } else if (SNIPER.contains(fam)) {
-            width = 0.43; depth = 0.24; length = 0.64; curve = 0.13;
+            width = 0.43; depth = 0.24; length = 0.64; curve = 0.13; straight = 0.30;
         } else if (AK.contains(fam)) {
-            width = 0.46; depth = 0.24; length = 0.80; curve = 0.34;
+            // AK magazines sweep in one strong banana curve from the top.
+            width = 0.46; depth = 0.24; length = 0.80; curve = 0.36; straight = 0.05;
         } else if (STRAIGHT.contains(fam)) {
-            width = 0.45; depth = 0.24; length = 0.78; curve = 0.14;
+            width = 0.45; depth = 0.24; length = 0.78; curve = 0.14; straight = 0.50;
         } else {
-            // STANAG and unknown/generic rifle magazines.
-            width = 0.46; depth = 0.24; length = 0.78; curve = 0.25;
+            // STANAG and unknown/generic rifle magazines: straight upper
+            // half (the part inside the magwell), curved lower half.
+            width = 0.46; depth = 0.24; length = 0.78; curve = 0.23; straight = 0.45;
         }
 
         // Capacity mostly reads as length; drums read as bulk instead.
@@ -88,7 +104,58 @@ public final class MagazineRenderMath {
         } else {
             body = 0x454A50; accent = 0x2B2F34; // dark grey metal/polymer
         }
-        return new Shape(width, depth, length, curve, drum, pistol, body, accent);
+
+        // Capacity band on the baseplate: standard stays body-toned, the
+        // extended sizes get progressively warmer bands.
+        int stripe;
+        if (blank) stripe = 0x7E858C;
+        else if (cap >= 75) stripe = 0xA03A28;      // drum: rust red
+        else if (cap >= 50) stripe = 0xC47A26;      // 50/60: amber
+        else if (cap >= 35) stripe = 0x9A8A4E;      // 40: tan
+        else stripe = accent;
+
+        // Cartridge in the feed lips: NATO brass vs lacquered steel cases
+        // (AK/9x39/12.7 families), copper-jacketed tips throughout.
+        int caseColor, tipColor;
+        if (AK.contains(fam) || fam.equals("vss") || fam.equals("ash12")) {
+            caseColor = 0x66704E; tipColor = 0xB87333; // green-lacquer steel
+        } else if (fam.equals("svd") || fam.equals("vpo101") || fam.equals("ak50")) {
+            caseColor = 0x8A7A3E; tipColor = 0xC08A3E; // dull brass, rimmed
+        } else {
+            caseColor = 0xC9973F; tipColor = 0xB87333; // bright brass
+        }
+
+        // Follower: orange polymer on most modern magazines, plain steel
+        // on AK/sniper steel bodies, light grey on the unpainted frame.
+        int follower;
+        if (blank) follower = 0x9AA0A6;
+        else if (AK.contains(fam) || SNIPER.contains(fam)) follower = 0x6E7276;
+        else follower = 0xC46A28;
+
+        boolean window = fam.equals("g36") || fam.equals("aug") || fam.equals("p90");
+        return new Shape(width, depth, length, curve, drum, pistol, body, accent,
+                         straight, stripe, caseColor, tipColor, follower, window);
+    }
+
+    /**
+     * Sideways spine offset at fraction {@code t} along the magazine
+     * (0 = feed end, 1 = base). Straight until {@code straightFraction},
+     * then sweeping to the full {@code curve} at the base.
+     */
+    public static double spineOffset(double curve, double straightFraction, double t) {
+        double s = Math.max(0.0, Math.min(0.95, straightFraction));
+        double u = Math.max(0.0, Math.min(1.0, (t - s) / (1.0 - s)));
+        return curve * Math.pow(u, 1.45);
+    }
+
+    /** Spine tilt in degrees at {@code t}, for orienting each segment box. */
+    public static double spineAngleDeg(double curve, double straightFraction,
+                                       double length, double t) {
+        double e = 0.01;
+        double dx = spineOffset(curve, straightFraction, Math.min(1.0, t + e))
+                  - spineOffset(curve, straightFraction, Math.max(0.0, t - e));
+        double dy = length * (Math.min(1.0, t + e) - Math.max(0.0, t - e));
+        return Math.toDegrees(Math.atan2(dx, Math.max(1e-6, dy)));
     }
 
     /** Length multiplier for a capacity (30-round = 1.0). */
