@@ -7,13 +7,14 @@ Minecraft **1.20.1 / Forge** 用MOD。TaCZ とそのガンパック（[TaCZ] Tac
 - 独自 modid `tarkovtacz` の名前空間だけを使います。ガンパックのファイル・ID・アセットは書き換えません。
 - TaCZ 本体への Mixin は使わず、公式イベント（`GunReloadEvent` / `GunFinishReloadEvent` / `GunFireEvent` / `GunFirePostEvent` / `EntityHurtByGunEvent.Pre`）だけで介入します。イベント優先度はジャム判定・リロード介入が `HIGHEST`、ダメージ調整が `LOWEST`（最終決定権）。キャンセル済みイベントには触りません。
 - Arcana / Tarkov ガンパックは**依存ではありません**（任意併用）。Tarkov ガンパックは「実名弾種ごとに別 AmmoId（例 `eft:556x45_m995`）＋ Arcana `extras.ammo_types` で切替」方式なので、v1.3.0 では AmmoId を「実口径＋弾種」に分解して接続します（後述）。Arcana の現在弾種は公開APIが無いため、銃NBT内の文字列から「同口径の実名弾AmmoId」を汎用スキャンして読みます（自前NBT `tarkovtacz` と GunId は除外。一意に定まらなければ推測せず、切替検知・書き戻しを行いません）。切替を検知したら旧キュー/マガジン状態を清算し、マガジン交換後は薬室弾の弾種へ選択を書き戻します（書き戻せない場合は選択をそのまま記憶し、誤検知を防ぎます）。
+- **Arcana の弾種切替UIはデフォルトで無効化します**（v1.3.1、クライアントconfig `config/tarkovtacz-client.toml` の `disableArcanaAmmoSwitchUi=true`）。Arcana 本体に切替UIの ON/OFF 設定は無く（クライアントconfigは表示系のみ）、公式の遮断手段（スキル `REQUEST_CHANGE_AMMO`）は開発版でしか明文ロードできないため、本MODは Arcana の切替キーバインドをクライアント側で未割り当てにして輪盤を開けなくします。元のキーは `config/tarkovtacz/arcana-switch-key-original.txt` に保存され、config を `false` にすると復元されます。弾種はマガジン側で管理し、選択はマガジン交換時に書き戻されます。クライアント側のみの措置で、スクリプトや他クライアントからの切替は止めません（その場合は従来どおり切替検知で清算します）。
 - プレイヤーインベントリ自体は置き換えません（グリッドは自前コンテナ内のみ）。
 - 各システムは config で個別に無効化できます。銃ごと・名前空間ごとのプロファイルで逃がすこともできます（後述）。無効化したシステムは表示・変換・判定すべて止まります（例: ジャムOFFなら既存ジャムが残っていても発射・リロードは通ります。解除操作自体は可能です）。
 
 ## 導入
 
 1. Forge 1.20.1、TaCZ 1.2.0 以上（必須）。
-2. 本MODの jar を `mods` に入れる。Arcana / Tarkov ガンパックは任意で併用可。
+2. 本MODの jar を `mods` に入れる。Arcana / Tarkov ガンパックは任意で併用可。**Arcana（modid `taczexpands`）を使う場合は Kotlin for Forge 4.12 以上も必須**です（無いと Arcana が起動失敗します。実サーバーで確認済み）。Tarkov ガンパック zip はゲームディレクトリの `tacz/` フォルダに入れます。
 3. サーバーconfigはワールド配下の `serverconfig/tarkovtacz-server.toml`（サーバーconfigとしてクライアントへ同期されます）。弾種定義は `config/tarkovtacz/ammo_types.json` です（旧 `ammo_variants.json` は自動移行）。
 
 ## 機能
@@ -96,7 +97,7 @@ v1.3.0 で Tarkov ガンパック実物（51銃）向けにファミリー表を
 - 既存ワールドの銃（キュー無し）はFMJとして再同期され、初回リロードから通常動作します。
 - 作業台レシピの表示グループは弾タブ（`tacz:ammo`）前提です。EFT作業台向けの filter 追記・レシピ複製は同梱済みですが、実機での表示は未確認です。ガンパックが無い環境では eft 実名弾レシピがデフォルト作業台に表示されます（生産しても装填先がありません）。
 - セキュアポーチ死亡時保持は墓MOD等、死亡時ドロップを横取りするMODと併用すると複製/消失の可能性があります（未検証）。カーソルでポーチを持ったまま死亡した場合は保持されます。
-- Arcanaの現在弾種は銃NBTの汎用スキャンで読むため、候補が複数ある/見つからない場合は切替検知・書き戻しを行いません（その場合は旧キューが残る可能性があります）。Arcanaの切替UI・イベント発火順（スクリプト付き銃のリロード等）は実機未検証です。
+- Arcanaの現在弾種は銃NBTの汎用スキャンで読むため、候補が複数ある/見つからない場合は切替検知・書き戻しを行いません（その場合は旧キューが残る可能性があります）。Arcanaの切替UI無効化（キーバインド未割り当て化）・イベント発火順（スクリプト付き銃のリロード等）は実機未検証です。切替UI無効化中は操作設定画面でも Arcana の切替キーが未割り当て表示になります。再割り当てしたい場合は先に `disableArcanaAmmoSwitchUi=false` にしてください（有効な間は毎tick未割り当てに戻されます）。
 - オープンサイクル銃の薬室+1は、銃データの薬室有無フラグに従います。
 
 ## ロードマップ（次フェーズ候補）
@@ -118,7 +119,10 @@ JDK 17 と Gradle 8.8 で `gradle build`（TaCZ 1.2.0-hotfix2 を Modrinth Maven
 ## ライセンス
 MIT License（[LICENSE](LICENSE)）。TaCZ 本体・ガンパックの権利は各権利者に帰属します。
 
-## 検証状況（2026-12-30、v1.3.0）
+## 検証状況（2026-12-30、v1.3.1）
+
+- v1.3.1: Arcana 切替UI無効化（キーバインド未割り当て化、デフォルトON）と Arcana 検知修正（modid `taczexpands`。従来は inspect 表示が `arcana=false` になっていた。現在弾種スキャン等の処理自体はこの検知に依存しておらず、表示のみの問題でした）。
+- 実物併用サーバー検証（v1.3.0、Forge 47.2.0 + TaCZ 1.2.0 + Arcana 1.4.2-hotfix + Kotlin for Forge 4.12.0 + Tarkov ガンパック v1.6）: Done到達、Arcana ネイティブ資産保護も Linux で SUCCESS、eft 51銃の feed/family/type/baseAmmo が静的判定と全件一致。
 
 - 単体テスト43件: 全件パス。Tarkov ガンパック実物（v1.6）の51銃・119弾の判定をテストケース化し、全銃のファミリー/給弾例外、全弾の口径パース/定義接続を確認（v1.2.0では0/51銃・0/119弾が既知口径に当たらず全弾汎用FMJ化していた）。他に実名弾マガジン適合・兄弟AmmoId変換・爆発物判定（GL40/`eft_m382`）・実名弾ダメージ二重掛け回避・Arcana現在弾種NBTスキャン・旧configマージ等。
 - 専用サーバー（Forge 47.2.0 + TaCZ 1.2.0 + 本MOD v1.3.0、Arcana/ガンパックは含めない）起動スモーク: Done到達、レシピエラーなし、旧config（version 2）が25口径143種の version 3 へマージされることを実地確認。公式名→SRG再マップ漏れ機械チェック実施（SRG参照364件、漏れ0）。

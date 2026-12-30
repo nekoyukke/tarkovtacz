@@ -79,6 +79,56 @@ public final class Client {
             g.drawString(mc.font, text, w - mc.font.width(text) - 8, h - 28, color, true);
         });
     }
+    // --- Arcana ammo-switch UI suppression (config: disableArcanaAmmoSwitchUi) ---
+    // Arcana has no config toggle for its switch wheel and its skill system
+    // needs the dev build, so the supported lever left is its key mapping:
+    // unbind it on this client while enabled, remember the original key in
+    // config/tarkovtacz/arcana-switch-key-original.txt, and restore it when
+    // the config is turned off. No mixin, no Arcana dependency: the mapping
+    // is found by translation key and simply absent without Arcana.
+    private static KeyMapping arcanaSwitchKey = null;
+    private static boolean arcanaSwitchKeySearched = false;
+    private static java.nio.file.Path arcanaKeyStore() {
+        return net.minecraftforge.fml.loading.FMLPaths.CONFIGDIR.get()
+            .resolve("tarkovtacz").resolve("arcana-switch-key-original.txt");
+    }
+    private static void suppressArcanaSwitchUi(Minecraft mc) {
+        boolean disable;
+        try { disable = com.nekoyukke.tarkovtacz.Config.DISABLE_ARCANA_AMMO_SWITCH_UI.get(); }
+        catch (Exception e) { return; } // client config not loaded yet
+        if (arcanaSwitchKey == null) {
+            if (arcanaSwitchKeySearched) return;
+            arcanaSwitchKeySearched = true;
+            for (KeyMapping km : mc.options.keyMappings)
+                if (ArcanaCompat.isSwitchAmmoKeyName(km.getName())) { arcanaSwitchKey = km; break; }
+            if (arcanaSwitchKey == null) return; // Arcana absent: nothing to do
+        }
+        java.nio.file.Path store = arcanaKeyStore();
+        if (disable) {
+            while (arcanaSwitchKey.consumeClick()) { /* drop queued presses */ }
+            if (!arcanaSwitchKey.isUnbound()) {
+                try {
+                    java.nio.file.Files.createDirectories(store.getParent());
+                    java.nio.file.Files.writeString(store, arcanaSwitchKey.saveString());
+                } catch (Exception ignored) { /* restore just will not survive restart */ }
+                arcanaSwitchKey.setKey(InputConstants.UNKNOWN);
+                KeyMapping.resetMapping();
+            }
+        } else if (java.nio.file.Files.exists(store)) {
+            // Restore only if still unbound; if the user rebound it manually
+            // while disabled, their binding wins and the stored one is stale.
+            try {
+                if (arcanaSwitchKey.isUnbound()) {
+                    String original = java.nio.file.Files.readString(store).trim();
+                    if (!original.isEmpty()) {
+                        arcanaSwitchKey.setKey(InputConstants.getKey(original));
+                        KeyMapping.resetMapping();
+                    }
+                }
+                java.nio.file.Files.deleteIfExists(store);
+            } catch (Exception ignored) { }
+        }
+    }
     private static boolean reloadKeyWasDown = false;
     private static long magReloadUntilTick = -1;
     @SubscribeEvent public static void onLogin(net.minecraftforge.client.event.ClientPlayerNetworkEvent.LoggingIn e) {
@@ -90,6 +140,7 @@ public final class Client {
     }
     @SubscribeEvent public static void clientTick(TickEvent.ClientTickEvent e) {
         if (e.phase != TickEvent.Phase.END) return;
+        suppressArcanaSwitchUi(Minecraft.getInstance());
         while (CLEAR_JAM.consumeClick()) Net.CHANNEL.sendToServer(new Net.ClearJam());
         while (MAG_CHECK.consumeClick()) Net.CHANNEL.sendToServer(new Net.MagCheck());
         // Magazine-only reload: TaCZ refuses to start a reload (no animation, no

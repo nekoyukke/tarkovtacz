@@ -91,6 +91,7 @@ public class TarkovTacz {
         bus.addListener(this::commonSetup);
         net.minecraftforge.common.MinecraftForge.EVENT_BUS.register(Events.class);
         if (net.minecraftforge.fml.loading.FMLEnvironment.dist.isClient()) {
+            ModLoadingContext.get().registerConfig(ModConfig.Type.CLIENT, Config.CLIENT_SPEC);
             bus.register(com.nekoyukke.tarkovtacz.client.Client.class);
             net.minecraftforge.common.MinecraftForge.EVENT_BUS.register(com.nekoyukke.tarkovtacz.client.Client.class);
         }

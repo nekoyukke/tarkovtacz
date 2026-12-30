@@ -14,6 +14,22 @@ public final class Config {
     public static final ForgeConfigSpec.IntValue PACK_TICKS_PER_ROUND, DROPPED_MAG_PICKUP_DELAY;
     public static final ForgeConfigSpec.DoubleValue FAST_RELOAD_FACTOR, DROPPED_MAG_CONDITION_DAMAGE;
     public static final ForgeConfigSpec.ConfigValue<List<? extends String>> PROFILES, SIZE_OVERRIDES, FAMILY_CAPS;
+    /** Client-only spec (tarkovtacz-client.toml). */
+    public static final ForgeConfigSpec CLIENT_SPEC;
+    public static final ForgeConfigSpec.BooleanValue DISABLE_ARCANA_AMMO_SWITCH_UI;
+
+    static {
+        ForgeConfigSpec.Builder cb = new ForgeConfigSpec.Builder();
+        cb.push("arcana");
+        DISABLE_ARCANA_AMMO_SWITCH_UI = cb.comment(
+            "Unbind TacZ:Arcana's ammo-switch key on this client so its switch wheel cannot open;",
+            "ammo type is then managed only by this mod's magazines (selection is written back on magazine swap).",
+            "The original key is remembered and restored when this is set to false.",
+            "Client-side only: it does not stop switches from scripts or other clients.")
+            .define("disableArcanaAmmoSwitchUi", true);
+        cb.pop();
+        CLIENT_SPEC = cb.build();
+    }
 
     static {
         ForgeConfigSpec.Builder b = new ForgeConfigSpec.Builder();

@@ -967,7 +967,7 @@ public final class Events {
             calibers.add(String.valueOf(en.getValue().getGunData().getAmmoId()));
         }
         boolean arcana = net.minecraftforge.fml.ModList.get().getMods().stream()
-            .anyMatch(m -> m.getModId().toLowerCase().contains("arcana"));
+            .anyMatch(m -> ArcanaCompat.isArcanaModId(m.getModId()));
         p.sendSystemMessage(Component.literal("[tarkovtacz] systems grid=" + Config.ENABLE_GRID.get()
             + " ammoTypes=" + Config.ENABLE_AMMO_TYPES.get() + " jam=" + Config.ENABLE_JAM.get()
             + " magazines=" + Config.ENABLE_MAGAZINES.get()));

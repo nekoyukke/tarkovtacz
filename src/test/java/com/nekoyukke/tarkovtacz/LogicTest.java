@@ -734,4 +734,27 @@ class LogicTest {
         assertNotEquals("m995", AmmoTypes.resolve("eft:556x45_m995", null, AmmoType.AP).id());
         loadDefaults();
     }
+    @Test void arcanaSwitchKeyNameMatching() {
+        // Arcana 1.4.2 / 1.1.4 lang: key.taczexpands.switch_ammo.desc
+        assertTrue(ArcanaCompat.isSwitchAmmoKeyName("key.taczexpands.switch_ammo"));
+        assertTrue(ArcanaCompat.isSwitchAmmoKeyName("key.taczexpands.switch_ammo.desc"));
+        // other Arcana keys must not be unbound
+        assertFalse(ArcanaCompat.isSwitchAmmoKeyName("key.taczexpands.switch_under_barrel"));
+        assertFalse(ArcanaCompat.isSwitchAmmoKeyName("key.taczexpands.toggle_laser"));
+        assertFalse(ArcanaCompat.isSwitchAmmoKeyName("key.taczexpands.action_1"));
+        // other mods / vanilla / own keys must not match
+        assertFalse(ArcanaCompat.isSwitchAmmoKeyName("key.tacz.reload"));
+        assertFalse(ArcanaCompat.isSwitchAmmoKeyName("key.tarkovtacz.clear_jam"));
+        assertFalse(ArcanaCompat.isSwitchAmmoKeyName("key.somemod.switch_ammo"));
+        assertFalse(ArcanaCompat.isSwitchAmmoKeyName(null));
+    }
+    @Test void arcanaModIdDetection() {
+        // Real modid is taczexpands (contains("arcana") reported false on a
+        // real server with Arcana loaded and native SUCCESS).
+        assertTrue(ArcanaCompat.isArcanaModId("taczexpands"));
+        assertTrue(ArcanaCompat.isArcanaModId("tacz_arcana"));
+        assertFalse(ArcanaCompat.isArcanaModId("tacz"));
+        assertFalse(ArcanaCompat.isArcanaModId("tarkovtacz"));
+        assertFalse(ArcanaCompat.isArcanaModId(null));
+    }
 }

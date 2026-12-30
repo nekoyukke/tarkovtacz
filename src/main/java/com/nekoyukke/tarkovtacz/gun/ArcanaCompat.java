@@ -77,6 +77,27 @@ public final class ArcanaCompat {
             }
         }
     }
+    /** True for Arcana's mod id. The modid is "taczexpands" (display name
+     *  TACZExpands / TacZ:Arcana), verified in its mods.toml and on a real
+     *  server where a contains("arcana") check reported false while Arcana
+     *  was loaded. The arcana substring is kept as a fallback. */
+    public static boolean isArcanaModId(String modId) {
+        if (modId == null) return false;
+        String m = modId.toLowerCase(java.util.Locale.ROOT);
+        return m.equals("taczexpands") || m.contains("arcana");
+    }
+    /** True for Arcana's ammo-switch key mapping translation key
+     *  (lang key "key.taczexpands.switch_ammo.desc" in Arcana 1.4.2/1.1.4,
+     *  so the mapping name is "key.taczexpands.switch_ammo"). Matched
+     *  loosely on namespace + switch_ammo so a rename of the exact key
+     *  still hits, while other Arcana keys (under-barrel, laser, ...) and
+     *  other mods' keys do not. */
+    public static boolean isSwitchAmmoKeyName(String translationKey) {
+        if (translationKey == null) return false;
+        String k = translationKey.toLowerCase(java.util.Locale.ROOT);
+        return k.contains("switch_ammo")
+            && (k.contains("taczexpands") || k.contains("arcana"));
+    }
     /** Last Arcana selection we observed for this gun (switch detection). */
     public static String lastSeen(ItemStack gun) {
         String v = GunState.peek(gun).getString("arcanaAmmoId");
