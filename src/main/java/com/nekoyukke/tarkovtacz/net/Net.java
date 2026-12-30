@@ -1,6 +1,7 @@
 package com.nekoyukke.tarkovtacz.net;
 
 import com.nekoyukke.tarkovtacz.TarkovTacz;
+import com.nekoyukke.tarkovtacz.grid.ChestGridMenu;
 import com.nekoyukke.tarkovtacz.grid.GridMenu;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.ResourceLocation;
@@ -9,7 +10,7 @@ import net.minecraftforge.network.*;
 import net.minecraftforge.network.simple.SimpleChannel;
 
 public final class Net {
-    private static final String VERSION = "3";
+    private static final String VERSION = "4";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
         new ResourceLocation(TarkovTacz.MODID, "main"), () -> VERSION, VERSION::equals, VERSION::equals);
     private Net() {}
@@ -20,6 +21,9 @@ public final class Net {
         CHANNEL.registerMessage(id++, MagCheck.class, (m, b) -> {}, b -> new MagCheck(), MagCheck::handle);
         CHANNEL.registerMessage(id++, MagReload.class, (m, b) -> {}, b -> new MagReload(), MagReload::handle);
         CHANNEL.registerMessage(id++, AmmoTypesSync.class, AmmoTypesSync::encode, AmmoTypesSync::decode, AmmoTypesSync::handle);
+        CHANNEL.registerMessage(id++, ChestClick.class, ChestClick::encode, ChestClick::decode, ChestClick::handle);
+        CHANNEL.registerMessage(id++, EquipAction.class, EquipAction::encode, EquipAction::decode, EquipAction::handle);
+        CHANNEL.registerMessage(id++, StatusSync.class, StatusSync::encode, StatusSync::decode, StatusSync::handle);
     }
     public static void sendTypes(ServerPlayer p, String json) {
         if (json == null || json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
@@ -80,5 +84,59 @@ public final class Net {
             ctx.get().enqueueWork(() -> { ServerPlayer p = ctx.get().getSender(); if (validSender(p, true)) TarkovTacz.magCheck(p); });
             ctx.get().setPacketHandled(true);
         }
+    }
+
+    public record ChestClick(int x, int y, boolean shift) {
+        void encode(FriendlyByteBuf b) { b.writeVarInt(x); b.writeVarInt(y); b.writeBoolean(shift); }
+        static ChestClick decode(FriendlyByteBuf b) { return new ChestClick(b.readVarInt(), b.readVarInt(), b.readBoolean()); }
+        static void handle(ChestClick m, java.util.function.Supplier<NetworkEvent.Context> ctx) {
+            ctx.get().enqueueWork(() -> {
+                ServerPlayer p = ctx.get().getSender();
+                if (validSender(p, false) && p.containerMenu instanceof ChestGridMenu menu)
+                    menu.handleChestClick(m.x(), m.y(), m.shift());
+            });
+            ctx.get().setPacketHandled(true);
+        }
+    }
+    /** action: 0=open rig, 1=open backpack, 2=unequip rig, 3=unequip backpack */
+    public record EquipAction(int action) {
+        void encode(FriendlyByteBuf b) { b.writeVarInt(action); }
+        static EquipAction decode(FriendlyByteBuf b) { return new EquipAction(b.readVarInt()); }
+        static void handle(EquipAction m, java.util.function.Supplier<NetworkEvent.Context> ctx) {
+            ctx.get().enqueueWork(() -> {
+                ServerPlayer p = ctx.get().getSender();
+                if (validSender(p, true)) com.nekoyukke.tarkovtacz.Events.handleEquipAction(p, m.action());
+            });
+            ctx.get().setPacketHandled(true);
+        }
+    }
+    // Client-side status (weight + body), filled by StatusSync on the client.
+    public static volatile float clientWeightKg = -1;
+    public static volatile float[] clientBodyHp = null;
+    public static volatile int clientBleedMask = 0, clientFractureMask = 0, clientPainkillerTicks = 0;
+    public record StatusSync(float weightKg, float[] hp, int bleedMask, int fractureMask, int painkillerTicks) {
+        void encode(FriendlyByteBuf b) {
+            b.writeFloat(weightKg);
+            for (int i = 0; i < 7; i++) b.writeFloat(hp != null && i < hp.length ? hp[i] : 0);
+            b.writeVarInt(bleedMask); b.writeVarInt(fractureMask); b.writeVarInt(painkillerTicks);
+        }
+        static StatusSync decode(FriendlyByteBuf b) {
+            float w = b.readFloat(); float[] hp = new float[7];
+            for (int i = 0; i < 7; i++) hp[i] = b.readFloat();
+            return new StatusSync(w, hp, b.readVarInt(), b.readVarInt(), b.readVarInt());
+        }
+        static void handle(StatusSync m, java.util.function.Supplier<NetworkEvent.Context> ctx) {
+            ctx.get().enqueueWork(() -> {
+                if (ctx.get().getDirection() == NetworkDirection.PLAY_TO_CLIENT) {
+                    clientWeightKg = m.weightKg(); clientBodyHp = m.hp();
+                    clientBleedMask = m.bleedMask(); clientFractureMask = m.fractureMask();
+                    clientPainkillerTicks = m.painkillerTicks();
+                }
+            });
+            ctx.get().setPacketHandled(true);
+        }
+    }
+    public static void sendStatus(ServerPlayer p, StatusSync m) {
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> p), m);
     }
 }

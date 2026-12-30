@@ -14,6 +14,15 @@ public final class Config {
     public static final ForgeConfigSpec.IntValue PACK_TICKS_PER_ROUND, DROPPED_MAG_PICKUP_DELAY;
     public static final ForgeConfigSpec.DoubleValue FAST_RELOAD_FACTOR, DROPPED_MAG_CONDITION_DAMAGE;
     public static final ForgeConfigSpec.ConfigValue<List<? extends String>> PROFILES, SIZE_OVERRIDES, FAMILY_CAPS;
+    // v1.4.0 systems
+    public static final ForgeConfigSpec.BooleanValue ENABLE_WEIGHT, ENABLE_CHEST_GRID, ENABLE_LIMB_DAMAGE, ENABLE_EQUIP;
+    public static final ForgeConfigSpec.ConfigValue<String> MAG_SEARCH_SCOPE;
+    public static final ForgeConfigSpec.DoubleValue WEIGHT_SOFT_LIMIT, WEIGHT_HARD_LIMIT, WEIGHT_SPEED_PENALTY, WEIGHT_JUMP_PENALTY, WEIGHT_HUNGER_FACTOR;
+    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> WEIGHT_OVERRIDES, ATTACHMENT_SIZE_BONUS;
+    public static final ForgeConfigSpec.IntValue CHEST_SEARCH_TICKS, CHEST_GRID_COLS;
+    public static final ForgeConfigSpec.DoubleValue LIMB_DAMAGE_SCALE, BLEED_CHANCE, FRACTURE_CHANCE;
+    public static final ForgeConfigSpec.IntValue PAINKILLER_TICKS, MEDKIT_CHARGES;
+    public static final ForgeConfigSpec.DoubleValue MEDKIT_HEAL;
     /** Client-only spec (tarkovtacz-client.toml). */
     public static final ForgeConfigSpec CLIENT_SPEC;
     public static final ForgeConfigSpec.BooleanValue DISABLE_ARCANA_AMMO_SWITCH_UI;
@@ -89,6 +98,35 @@ public final class Config {
             .defineListAllowEmpty("sizeOverrides", List.of(), o -> o instanceof String);
         FAMILY_CAPS = b.comment("Magazine capacity cap per family. Format: <family>=<cap>. Example: stanag=60")
             .defineListAllowEmpty("familyCaps", List.of(), o -> o instanceof String);
+        b.pop(); b.push("weight");
+        ENABLE_WEIGHT = b.comment("Carried weight slows movement/jump and drains hunger faster. Creative is exempt.").define("enableWeight", true);
+        WEIGHT_SOFT_LIMIT = b.comment("kg: no penalty at or below this.").defineInRange("softLimitKg", 25.0, 0, 500);
+        WEIGHT_HARD_LIMIT = b.comment("kg: full penalty at or above this.").defineInRange("hardLimitKg", 60.0, 1, 1000);
+        WEIGHT_SPEED_PENALTY = b.comment("Movement speed multiplier loss at hard limit (0.45 = 55% speed).").defineInRange("speedPenalty", 0.45, 0, 0.95);
+        WEIGHT_JUMP_PENALTY = b.defineInRange("jumpPenalty", 0.4, 0, 0.95);
+        WEIGHT_HUNGER_FACTOR = b.comment("Extra hunger exhaustion factor at hard limit while moving.").defineInRange("hungerFactor", 2.0, 0, 20);
+        WEIGHT_OVERRIDES = b.comment("Item weight overrides, kg per item. Format: <itemId>=<kg>. Example: minecraft:anvil=25")
+            .defineListAllowEmpty("weightOverrides", List.of(), o -> o instanceof String);
+        b.pop(); b.push("chestGrid");
+        ENABLE_CHEST_GRID = b.comment("Vanilla chests/barrels/shulker boxes open as a searched grid instead of the vanilla GUI.").define("enableChestGrid", true);
+        CHEST_SEARCH_TICKS = b.comment("Ticks to reveal each item while searching a container.").defineInRange("searchTicksPerItem", 14, 1, 200);
+        CHEST_GRID_COLS = b.defineInRange("gridColumns", 12, 6, 20);
+        b.pop(); b.push("limbDamage");
+        ENABLE_LIMB_DAMAGE = b.comment("Per-limb HP, bleeding, fractures and medical items.").define("enableLimbDamage", true);
+        LIMB_DAMAGE_SCALE = b.comment("Vanilla damage -> limb HP damage multiplier (limb pool is 440 total).").defineInRange("damageScale", 4.0, 0, 50);
+        BLEED_CHANCE = b.defineInRange("bleedChance", 0.35, 0, 1);
+        FRACTURE_CHANCE = b.defineInRange("fractureChance", 0.25, 0, 1);
+        PAINKILLER_TICKS = b.defineInRange("painkillerTicks", 6000, 20, 72000);
+        MEDKIT_CHARGES = b.defineInRange("medkitCharges", 8, 1, 100);
+        MEDKIT_HEAL = b.comment("Limb HP restored per medkit use (most damaged part first).").defineInRange("medkitHeal", 45.0, 1, 440);
+        b.pop(); b.push("equipAndSearch");
+        ENABLE_EQUIP = b.comment("Chest rig / backpack can be worn (shift+right-click to equip, keys to open).").define("enableEquip", true);
+        MAG_SEARCH_SCOPE = b.comment("Magazine reload search scope: inventory | containers | equipped | all")
+            .define("magazineSearchScope", "all");
+        ATTACHMENT_SIZE_BONUS = b.comment("Extra grid width from attachments. Format: <typeOrKeyword>=<cells>.",
+            "Types: muzzle, stock, scope, grip, laser. Keywords match attachment id substrings and win over type.",
+            "Example: suppressor=1, stock=0")
+            .defineListAllowEmpty("attachmentSizeBonus", List.of("suppressor=1", "silencer=1", "long=1", "barrel=1", "muzzle=0", "stock=0"), o -> o instanceof String);
         b.pop();
         SPEC = b.build();
     }

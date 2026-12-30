@@ -1,0 +1,1 @@
+{"type": "minecraft:crafting_shaped", "pattern": ["PBP", "BRB", "PBP"], "key": {"P": {"item": "minecraft:paper"}, "B": {"item": "tarkovtacz:bandage"}, "R": {"item": "minecraft:red_dye"}}, "result": {"item": "tarkovtacz:medkit", "count": 1}}

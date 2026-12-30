@@ -1,5 +1,6 @@
 package com.nekoyukke.tarkovtacz;
 
+import com.nekoyukke.tarkovtacz.grid.ChestGridMenu;
 import com.nekoyukke.tarkovtacz.grid.GridMenu;
 import com.nekoyukke.tarkovtacz.gun.*;
 import com.nekoyukke.tarkovtacz.item.*;
@@ -44,7 +45,12 @@ public class TarkovTacz {
     public static final RegistryObject<Item> KIT_HP = ITEMS.register("ammo_kit_hp", () -> new SimpleItems.AmmoTypeKit(AmmoType.HP));
     public static final RegistryObject<Item> KIT_TRACER = ITEMS.register("ammo_kit_tracer", () -> new SimpleItems.AmmoTypeKit(AmmoType.TRACER));
     public static final RegistryObject<Item> KIT_SUBSONIC = ITEMS.register("ammo_kit_subsonic", () -> new SimpleItems.AmmoTypeKit(AmmoType.SUBSONIC));
+    public static final RegistryObject<Item> BANDAGE = ITEMS.register("bandage", MedicalItems.BandageItem::new);
+    public static final RegistryObject<Item> SPLINT = ITEMS.register("splint", MedicalItems.SplintItem::new);
+    public static final RegistryObject<Item> PAINKILLER = ITEMS.register("painkiller", MedicalItems.PainkillerItem::new);
+    public static final RegistryObject<Item> MEDKIT = ITEMS.register("medkit", MedicalItems.MedkitItem::new);
     public static final RegistryObject<MenuType<GridMenu>> GRID_MENU = MENUS.register("grid", () -> IForgeMenuType.create(GridMenu::new));
+    public static final RegistryObject<MenuType<ChestGridMenu>> CHEST_MENU = MENUS.register("chest_grid", () -> IForgeMenuType.create(ChestGridMenu::new));
     public static final RegistryObject<RecipeSerializer<AmmoConvertRecipe>> AMMO_CONVERT_SERIALIZER =
         SERIALIZERS.register("ammo_convert", AmmoConvertRecipe.Serializer::new);
     public static final RegistryObject<RecipeSerializer<MagUpgradeRecipe>> MAG_UPGRADE_SERIALIZER =
@@ -58,6 +64,7 @@ public class TarkovTacz {
             out.accept(CHEST_RIG.get()); out.accept(BACKPACK.get()); out.accept(SECURE_POUCH.get());
             out.accept(CLEANING_KIT.get()); out.accept(BLANK_MAGAZINE.get());
             out.accept(KIT_AP.get()); out.accept(KIT_HP.get()); out.accept(KIT_TRACER.get()); out.accept(KIT_SUBSONIC.get());
+            out.accept(BANDAGE.get()); out.accept(SPLINT.get()); out.accept(PAINKILLER.get()); out.accept(MEDKIT.get());
             for (String fam : List.of("stanag", "ak762", "ak545", "ak556", "sr25", "scarh", "fal", "g3",
                     "mp5", "ump", "vector", "mp7", "mp9", "pp2000", "glock", "m1911", "usp", "deagle",
                     "svd", "vss", "p90", "g36", "aug", "famas", "tavor",
@@ -83,6 +90,7 @@ public class TarkovTacz {
         }).build());
 
     public TarkovTacz() {
+        ChestGridMenu.menuTypeSupplier = CHEST_MENU::get;
         IEventBus bus = FMLJavaModLoadingContext.get().getModEventBus();
         ITEMS.register(bus); MENUS.register(bus); SERIALIZERS.register(bus); TABS.register(bus);
         ModLoadingContext.get().registerConfig(ModConfig.Type.SERVER, Config.SPEC);

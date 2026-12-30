@@ -13,23 +13,52 @@ public class GridMenu extends AbstractContainerMenu {
     public static final int CELL = 18, GRID_X = 8, GRID_Y = 18;
     public final int cols, rows;
     public final UUID containerUuid;
+    /** -1 = carried container, else PlayerData.EquipSlot ordinal (worn rig/backpack). */
+    public final int equipOrdinal;
+    private final net.minecraft.world.SimpleContainer equipBox = new net.minecraft.world.SimpleContainer(1);
     private final Player player;
 
     public GridMenu(int id, Inventory inv, FriendlyByteBuf buf) {
-        this(id, inv, buf.readEnum(InteractionHand.class), buf.readUUID(), buf.readVarInt(), buf.readVarInt());
+        this(id, inv, buf.readEnum(InteractionHand.class), buf.readUUID(), buf.readVarInt(), buf.readVarInt(),
+            buf.isReadable() ? buf.readByte() : -1);
     }
     public GridMenu(int id, Inventory inv, InteractionHand hand, UUID uuid, int cols, int rows) {
+        this(id, inv, hand, uuid, cols, rows, -1);
+    }
+    public GridMenu(int id, Inventory inv, InteractionHand hand, UUID uuid, int cols, int rows, int equipOrdinal) {
         super(TarkovTacz.GRID_MENU.get(), id);
         this.cols = cols; this.rows = rows; this.containerUuid = uuid; this.player = inv.player;
+        this.equipOrdinal = equipOrdinal;
+        if (equipOrdinal >= 0 && !inv.player.level().isClientSide) {
+            ItemStack worn = com.nekoyukke.tarkovtacz.player.PlayerData.get(inv.player,
+                com.nekoyukke.tarkovtacz.player.PlayerData.EquipSlot.values()[equipOrdinal]);
+            if (matches(worn)) equipBox.setItem(0, worn);
+        }
         int invY = GRID_Y + rows * CELL + 14;
         for (int r = 0; r < 3; r++) for (int c = 0; c < 9; c++)
             addSlot(new GridSlot(inv, c + r * 9 + 9, GRID_X + c * CELL, invY + r * CELL));
         for (int c = 0; c < 9; c++) addSlot(new GridSlot(inv, c, GRID_X + c * CELL, invY + 58));
+        // Worn-container sync slot (offscreen, never clickable): keeps the
+        // equipped rig/backpack contents live on the client like inventory sync.
+        addSlot(new Slot(equipBox, 0, -1000, -1000) {
+            @Override public boolean mayPickup(Player p) { return false; }
+            @Override public boolean mayPlace(ItemStack s) { return false; }
+        });
+    }
+    private void persistEquipped() {
+        if (equipOrdinal < 0 || player.level().isClientSide) return;
+        ItemStack worn = equipBox.getItem(0);
+        if (!worn.isEmpty()) com.nekoyukke.tarkovtacz.player.PlayerData.set(player,
+            com.nekoyukke.tarkovtacz.player.PlayerData.EquipSlot.values()[equipOrdinal], worn);
     }
     public int imageWidth() { return Math.max(cols * CELL, 9 * CELL) + 16; }
     public int imageHeight() { return GRID_Y + rows * CELL + 14 + 76; }
 
     public ItemStack containerStack() {
+        if (equipOrdinal >= 0) {
+            ItemStack worn = equipBox.getItem(0);
+            return matches(worn) ? worn : ItemStack.EMPTY;
+        }
         for (ItemStack s : player.getInventory().items) if (matches(s)) return s;
         if (matches(player.getOffhandItem())) return player.getOffhandItem();
         return ItemStack.EMPTY;
@@ -38,7 +67,13 @@ public class GridMenu extends AbstractContainerMenu {
         return s.getItem() instanceof ContainerItem && s.hasTag() && s.getTag().hasUUID("tarkovtacz_uuid")
             && containerUuid.equals(s.getTag().getUUID("tarkovtacz_uuid"));
     }
-    @Override public boolean stillValid(Player p) { return p.isAlive() && !containerStack().isEmpty(); }
+    @Override public boolean stillValid(Player p) {
+        if (!p.isAlive() || containerStack().isEmpty()) return false;
+        if (equipOrdinal >= 0 && !p.level().isClientSide)
+            return com.nekoyukke.tarkovtacz.player.PlayerData.has(p,
+                com.nekoyukke.tarkovtacz.player.PlayerData.EquipSlot.values()[equipOrdinal]);
+        return true;
+    }
     /** The open container itself must not be picked up from its own menu
      *  (stillValid would drop the menu and the container with it). */
     private class GridSlot extends Slot {
@@ -46,7 +81,8 @@ public class GridMenu extends AbstractContainerMenu {
         @Override public boolean mayPickup(Player p) { return !matches(getItem()) && super.mayPickup(p); }
     }
 
-    @Override public ItemStack quickMoveStack(Player p, int index) {
+    @Override public ItemStack quickMoveStack(Player p, int index) { ItemStack r = quickMoveInner(p, index); persistEquipped(); return r; }
+    private ItemStack quickMoveInner(Player p, int index) {
         if (p.level().isClientSide) return ItemStack.EMPTY; // server moves, client syncs
         if (index < 0 || index >= slots.size()) return ItemStack.EMPTY;
         Slot slot = slots.get(index);
@@ -103,7 +139,8 @@ public class GridMenu extends AbstractContainerMenu {
         if (changed) { GridStore.save(container, out); player.getInventory().setChanged(); }
     }
 
-    public void handleGridClick(ServerPlayerAccessor sp, int cellX, int cellY, boolean rotated, boolean shift) {
+    public void handleGridClick(ServerPlayerAccessor sp, int cellX, int cellY, boolean rotated, boolean shift) { handleGridClickInner(cellX, cellY, rotated, shift); persistEquipped(); }
+    private void handleGridClickInner(int cellX, int cellY, boolean rotated, boolean shift) {
         if (!player.isAlive() || player.isSpectator()) return;
         ItemStack container = containerStack();
         if (container.isEmpty() || cellX < 0 || cellY < 0 || cellX >= cols || cellY >= rows) return;
@@ -161,6 +198,13 @@ public class GridMenu extends AbstractContainerMenu {
                 GridStore.save(container, placements);
             }
         }
+    }
+    @Override public void clicked(int slotId, int button, ClickType type, Player p) {
+        if (slotId == slots.size() - 1) return; // equip sync slot is display-only
+        super.clicked(slotId, button, type, p);
+    }
+    @Override public boolean canTakeItemForPickAll(ItemStack stack, Slot slot) {
+        return slot.index != slots.size() - 1;
     }
     public interface ServerPlayerAccessor {}
 }

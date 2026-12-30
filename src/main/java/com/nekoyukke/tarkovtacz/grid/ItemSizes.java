@@ -16,7 +16,7 @@ public final class ItemSizes {
     private static int cacheHash = Integer.MIN_VALUE;
     public static int[] sizeOf(ItemStack stack) {
         if (!stack.isEmpty()) {
-            int h = Config.SIZE_OVERRIDES.get().hashCode();
+            int h = Config.SIZE_OVERRIDES.get().hashCode() * 31 + Config.ATTACHMENT_SIZE_BONUS.get().hashCode();
             if (h != cacheHash) { CACHE.clear(); cacheHash = h; }
             // Key on size-relevant identity only: whole-NBT keys churn every shot
             // (condition/queue tags) and bloat the cache.
@@ -26,7 +26,8 @@ public final class ItemSizes {
                 + "|" + (keyGun != null ? keyGun.getGunId(stack) : "")
                 + "|" + (stack.getItem() instanceof com.nekoyukke.tarkovtacz.item.MagazineItem
                         ? GunState.magFamily(stack) + ":" + GunState.magCapacity(stack) : "")
-                + "|" + (keyAtt != null ? String.valueOf(keyAtt.getAttachmentId(stack)) : "");
+                + "|" + (keyAtt != null ? String.valueOf(keyAtt.getAttachmentId(stack)) : "")
+                + "|" + (keyGun != null ? AttachmentSizes.cacheKeyPart(stack) : "");
             int[] hit = CACHE.get(key);
             if (hit != null) return hit;
             int[] r = sizeOfUncached(stack);
@@ -50,9 +51,11 @@ public final class ItemSizes {
         }
         if (gun != null) {
             Profile prof = TarkovTacz.profileOf(stack);
-            if (prof != null && prof.grid != null) return prof.grid;
+            AttachmentSizes.setTableOverride(new java.util.ArrayList<>(Config.ATTACHMENT_SIZE_BONUS.get()));
+            if (prof != null && prof.grid != null)
+                return AttachmentSizes.sizedWithAttachments(prof.grid.clone(), stack);
             String type = TimelessAPI.getCommonGunIndex(gun.getGunId(stack)).map(i -> i.getType()).orElse("");
-            return switch (type == null ? "" : type.toLowerCase()) {
+            return AttachmentSizes.sizedWithAttachments(switch (type == null ? "" : type.toLowerCase()) {
                 case "pistol" -> new int[]{2, 1};
                 case "smg" -> new int[]{3, 2};
                 case "rifle", "shotgun" -> new int[]{5, 2};
@@ -61,7 +64,7 @@ public final class ItemSizes {
                 case "mg" -> new int[]{6, 3};
                 case "rpg" -> new int[]{6, 3};
                 default -> new int[]{4, 2};
-            };
+            }, stack);
         }
         if (IAmmo.getIAmmoOrNull(stack) != null) return new int[]{1, 1};
         IAttachment att = IAttachment.getIAttachmentOrNull(stack);

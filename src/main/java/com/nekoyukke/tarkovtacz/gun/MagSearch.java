@@ -1,0 +1,370 @@
+package com.nekoyukke.tarkovtacz.gun;
+
+import com.nekoyukke.tarkovtacz.Config;
+import com.nekoyukke.tarkovtacz.TarkovTacz;
+import com.nekoyukke.tarkovtacz.grid.GridMath;
+import com.nekoyukke.tarkovtacz.grid.GridStore;
+import com.nekoyukke.tarkovtacz.grid.ItemSizes;
+import com.nekoyukke.tarkovtacz.item.ContainerItem;
+import com.nekoyukke.tarkovtacz.item.MagazineItem;
+import com.nekoyukke.tarkovtacz.player.PlayerData;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.item.ItemStack;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+/**
+ * Magazine search / extraction / return across pockets, carried containers
+ * and worn rig/backpack. Replaces Events.findMagazine / extractMagazine /
+ * returnMagazine (same scoring: fullest fitting magazine wins, FamilyTable
+ * decides fit) with location-carrying candidates so a magazine found inside
+ * a container can be removed from exactly there.
+ *
+ * The secure pouch is never searched and never a return target: it is a
+ * kept-on-death stash, not raid-accessible storage. Nested containers are
+ * not recursed into (GridStore.insert already forbids nesting).
+ *
+ * Typical swap flow (Events.completeMagSwap replacement):
+ *   Candidate c = MagSearch.findBest(player, gun, prof, false).orElse(null);
+ *   ... re-validate c.snapshot() (rounds, capacity cap) ...
+ *   ItemStack newMag = MagSearch.extract(player, c);
+ *   if (newMag.isEmpty()) abort; // moved since search: nothing was lost
+ *   ... build oldMag ...
+ *   MagSearch.returnMagazine(player, oldMag);
+ * Re-run findBest at completion time (as the old code re-ran findMagazine);
+ * extract()'s content verification is the second line of defense.
+ */
+public final class MagSearch {
+    private MagSearch() {}
+
+    /** Search/return scope, mirroring Config.MAG_SEARCH_SCOPE. Pockets
+     *  (inventory + offhand) are always included; the scope only adds
+     *  container locations on top. */
+    public enum Scope {
+        INVENTORY, CONTAINERS, EQUIPPED, ALL;
+        public boolean includesCarried() { return this == CONTAINERS || this == ALL; }
+        public boolean includesEquipped() { return this == EQUIPPED || this == ALL; }
+        public static Scope fromConfig(String s) {
+            if (s == null) return ALL;
+            return switch (s.trim().toLowerCase(java.util.Locale.ROOT)) {
+                case "inventory" -> INVENTORY;
+                case "containers" -> CONTAINERS;
+                case "equipped" -> EQUIPPED;
+                default -> ALL; // "all" and anything unrecognized
+            };
+        }
+        public static Scope fromConfig() {
+            try { return fromConfig(Config.MAG_SEARCH_SCOPE.get()); }
+            catch (RuntimeException e) { return ALL; } // config not loaded yet
+        }
+    }
+
+    public enum LocationKind { INVENTORY_SLOT, OFFHAND, CARRIED_CONTAINER, EQUIPPED_CONTAINER }
+
+    /**
+     * A magazine plus where it lives. snapshot is a copy taken at search
+     * time; extract() re-verifies index + content against it before removing
+     * anything. slot is the equip slot for EQUIPPED_CONTAINER, the container
+     * kind for CARRIED_CONTAINER, null otherwise. containerUuid is the
+     * carried container's menu UUID if it has one (identity anchor across
+     * inventory rearrangement), else null.
+     */
+    public record Candidate(LocationKind kind, int inventorySlot, PlayerData.EquipSlot slot,
+                            UUID containerUuid, int placementIndex,
+                            ItemStack snapshot, int rounds, int priority, int order) {
+        public Candidate { snapshot = snapshot.copy(); }
+        public boolean inContainer() {
+            return kind == LocationKind.CARRIED_CONTAINER || kind == LocationKind.EQUIPPED_CONTAINER;
+        }
+    }
+
+    public enum ReturnResult { INVENTORY, EQUIPPED_RIG, EQUIPPED_BACKPACK, CARRIED_CONTAINER, OFFHAND, DROPPED }
+
+    // ---------- scoring (identical to Events.magScore / caliberOf) ----------
+
+    public static String caliberOf(ItemStack gun) {
+        return TarkovTacz.indexOf(gun).map(i -> String.valueOf(i.getGunData().getAmmoId())).orElse(null);
+    }
+    /** Loaded rounds if the stack is a fitting magazine, else -1. */
+    public static int score(ItemStack s, Profile prof, String caliber, boolean allowEmpty) {
+        if (!(s.getItem() instanceof MagazineItem)) return -1;
+        List<GunState.Round> q = GunState.queue(s);
+        if (q.isEmpty() && !allowEmpty) return -1;
+        return FamilyTable.fits(GunState.magFamily(s), GunState.magAmmoId(s), q.isEmpty(),
+            prof.family, caliber) ? q.size() : -1;
+    }
+
+    // Tie-break after rounds: pockets first (legacy behavior), then worn rig,
+    // carried rig, worn backpack, carried backpack. A future per-location
+    // reload-time penalty can key off Candidate.kind()/slot().
+    private static int priority(LocationKind kind, PlayerData.EquipSlot slot) {
+        return switch (kind) {
+            case INVENTORY_SLOT -> 0;
+            case OFFHAND -> 1;
+            case EQUIPPED_CONTAINER -> slot == PlayerData.EquipSlot.RIG ? 2 : 4;
+            case CARRIED_CONTAINER -> slot == PlayerData.EquipSlot.RIG ? 3 : 5;
+        };
+    }
+
+    // ---------- search ----------
+
+    public static List<Candidate> findAll(ServerPlayer player, ItemStack gun, Profile prof,
+                                          boolean allowEmpty, Scope scope) {
+        String caliber = caliberOf(gun);
+        List<Candidate> out = new ArrayList<>();
+        int[] order = {0};
+        List<ItemStack> items = player.getInventory().items;
+        for (int i = 0; i < items.size(); i++) {
+            int n = score(items.get(i), prof, caliber, allowEmpty);
+            if (n >= 0) out.add(new Candidate(LocationKind.INVENTORY_SLOT, i, null, null, -1,
+                items.get(i), n, priority(LocationKind.INVENTORY_SLOT, null), order[0]++));
+        }
+        int offScore = score(player.getOffhandItem(), prof, caliber, allowEmpty);
+        if (offScore >= 0) out.add(new Candidate(LocationKind.OFFHAND, -1, null, null, -1,
+            player.getOffhandItem(), offScore, priority(LocationKind.OFFHAND, null), order[0]++));
+        if (scope.includesCarried()) {
+            for (int i = 0; i < items.size(); i++)
+                scanContainer(items.get(i), LocationKind.CARRIED_CONTAINER, i, prof, caliber, allowEmpty, out, order);
+            scanContainer(player.getOffhandItem(), LocationKind.CARRIED_CONTAINER, -1,
+                prof, caliber, allowEmpty, out, order);
+        }
+        if (scope.includesEquipped()) {
+            for (PlayerData.EquipSlot slot : PlayerData.EquipSlot.values())
+                scanContainer(PlayerData.get(player, slot), LocationKind.EQUIPPED_CONTAINER, -1,
+                    prof, caliber, allowEmpty, out, order, slot);
+        }
+        out.sort(Comparator.comparingInt(Candidate::rounds).reversed()
+            .thenComparingInt(Candidate::priority)
+            .thenComparingInt(Candidate::order));
+        return out;
+    }
+    public static List<Candidate> findAll(ServerPlayer player, ItemStack gun, Profile prof, boolean allowEmpty) {
+        return findAll(player, gun, prof, allowEmpty, Scope.fromConfig());
+    }
+    public static Optional<Candidate> findBest(ServerPlayer player, ItemStack gun, Profile prof,
+                                               boolean allowEmpty, Scope scope) {
+        List<Candidate> all = findAll(player, gun, prof, allowEmpty, scope);
+        return all.isEmpty() ? Optional.empty() : Optional.of(all.get(0));
+    }
+    public static Optional<Candidate> findBest(ServerPlayer player, ItemStack gun, Profile prof, boolean allowEmpty) {
+        return findBest(player, gun, prof, allowEmpty, Scope.fromConfig());
+    }
+
+    private static void scanContainer(ItemStack container, LocationKind kind, int inventorySlot,
+                                      Profile prof, String caliber, boolean allowEmpty,
+                                      List<Candidate> out, int[] order) {
+        scanContainer(container, kind, inventorySlot, prof, caliber, allowEmpty, out, order, null);
+    }
+    private static void scanContainer(ItemStack container, LocationKind kind, int inventorySlot,
+                                      Profile prof, String caliber, boolean allowEmpty,
+                                      List<Candidate> out, int[] order, PlayerData.EquipSlot equippedSlot) {
+        if (!(container.getItem() instanceof ContainerItem ci) || ci.secure) return;
+        PlayerData.EquipSlot slot = equippedSlot != null ? equippedSlot : PlayerData.slotOf(container);
+        if (slot == null) return;
+        // Corrupt storage (backpack in the rig slot) could never be written
+        // back after extraction, so do not offer its magazines at all.
+        if (equippedSlot != null && PlayerData.slotOf(container) != equippedSlot) return;
+        UUID uuid = container.hasTag() && container.getTag().hasUUID("tarkovtacz_uuid")
+            ? container.getTag().getUUID("tarkovtacz_uuid") : null;
+        List<GridStore.Placement> placements = GridStore.load(container);
+        for (int i = 0; i < placements.size(); i++) {
+            ItemStack s = placements.get(i).stack;
+            int n = score(s, prof, caliber, allowEmpty);
+            if (n >= 0) out.add(new Candidate(kind, inventorySlot, slot, uuid, i,
+                s, n, priority(kind, slot), order[0]++));
+        }
+    }
+
+    // ---------- extract ----------
+
+    private static boolean matches(ItemStack current, ItemStack snapshot) {
+        return !current.isEmpty() && current.getCount() == snapshot.getCount()
+            && ItemStack.isSameItemSameTags(current, snapshot);
+    }
+
+    /**
+     * Remove the candidate magazine from wherever it lives and return it.
+     * Returns EMPTY and changes nothing if the magazine has moved or changed
+     * since the search (placement index + full content are re-verified after
+     * a fresh GridStore.load). Content-identical replacement stacks count as
+     * a match: removing them is equivalent and cannot duplicate or lose items.
+     */
+    public static ItemStack extract(ServerPlayer player, Candidate c) {
+        if (c == null) return ItemStack.EMPTY;
+        switch (c.kind()) {
+            case INVENTORY_SLOT -> {
+                List<ItemStack> items = player.getInventory().items;
+                if (c.inventorySlot() < 0 || c.inventorySlot() >= items.size()) return ItemStack.EMPTY;
+                ItemStack current = items.get(c.inventorySlot());
+                if (!matches(current, c.snapshot())) return ItemStack.EMPTY;
+                items.set(c.inventorySlot(), ItemStack.EMPTY);
+                player.getInventory().setChanged();
+                return current;
+            }
+            case OFFHAND -> {
+                ItemStack current = player.getOffhandItem();
+                if (!matches(current, c.snapshot())) return ItemStack.EMPTY;
+                player.setItemSlot(EquipmentSlot.OFFHAND, ItemStack.EMPTY);
+                player.getInventory().setChanged();
+                return current;
+            }
+            case EQUIPPED_CONTAINER -> {
+                ItemStack container = PlayerData.get(player, c.slot());
+                ItemStack removed = extractFromContainer(container, c);
+                if (removed.isEmpty()) return ItemStack.EMPTY;
+                // Write back before handing the magazine out; if the worn
+                // stack no longer validates, discard the copy: nothing lost.
+                if (!PlayerData.set(player, c.slot(), container)) return ItemStack.EMPTY;
+                return removed;
+            }
+            case CARRIED_CONTAINER -> {
+                for (ItemStack container : carriedContainers(player, c)) {
+                    ItemStack removed = extractFromContainer(container, c);
+                    if (!removed.isEmpty()) {
+                        player.getInventory().setChanged();
+                        return removed;
+                    }
+                }
+                return ItemStack.EMPTY;
+            }
+        }
+        return ItemStack.EMPTY;
+    }
+
+    /** Verify placement index + content on a fresh load, then remove. The
+     *  container stack itself is mutated (GridStore.save); callers holding a
+     *  copy (equipped) must write it back. */
+    private static ItemStack extractFromContainer(ItemStack container, Candidate c) {
+        if (!(container.getItem() instanceof ContainerItem ci) || ci.secure) return ItemStack.EMPTY;
+        List<GridStore.Placement> placements = GridStore.load(container);
+        int i = c.placementIndex();
+        if (i < 0 || i >= placements.size()) return ItemStack.EMPTY;
+        if (!matches(placements.get(i).stack, c.snapshot())) return ItemStack.EMPTY;
+        ItemStack removed = placements.remove(i).stack;
+        GridStore.save(container, placements);
+        return removed;
+    }
+
+    /** Live carried container stacks that could be the candidate's container:
+     *  same kind, and same menu UUID when the candidate has one. Without a
+     *  UUID (never opened) every same-kind container is tried and the
+     *  index+content check decides. */
+    private static List<ItemStack> carriedContainers(ServerPlayer player, Candidate c) {
+        List<ItemStack> out = new ArrayList<>();
+        List<ItemStack> all = new ArrayList<>(player.getInventory().items);
+        all.add(player.getOffhandItem());
+        for (ItemStack s : all) {
+            if (!(s.getItem() instanceof ContainerItem ci) || ci.secure) continue;
+            if (PlayerData.slotOf(s) != c.slot()) continue;
+            if (c.containerUuid() != null && !(s.hasTag() && s.getTag().hasUUID("tarkovtacz_uuid")
+                    && c.containerUuid().equals(s.getTag().getUUID("tarkovtacz_uuid")))) continue;
+            out.add(s);
+        }
+        return out;
+    }
+
+    // ---------- return ----------
+
+    public static ReturnResult returnMagazine(ServerPlayer player, ItemStack mag) {
+        return returnMagazine(player, mag, Scope.fromConfig());
+    }
+
+    /**
+     * Put a magazine back: inventory -> worn rig -> worn backpack -> carried
+     * rig/backpack -> offhand -> drop. Container steps are gated by scope, so
+     * Scope.INVENTORY reproduces the legacy behavior exactly and
+     * Scope.EQUIPPED is inventory -> worn -> offhand -> drop. Never loses
+     * the magazine: the last resort is always a drop.
+     */
+    public static ReturnResult returnMagazine(ServerPlayer player, ItemStack mag, Scope scope) {
+        if (mag == null || mag.isEmpty()) return ReturnResult.INVENTORY;
+        if (player.getInventory().add(mag) || mag.isEmpty()) return ReturnResult.INVENTORY;
+        if (scope.includesEquipped()) {
+            for (PlayerData.EquipSlot slot : PlayerData.EquipSlot.values()) {
+                ItemStack container = PlayerData.get(player, slot);
+                if (PlayerData.slotOf(container) != slot) continue;
+                ContainerItem ci = (ContainerItem) container.getItem();
+                int leftover = GridStore.insert(container, ci.cols, ci.rows, mag);
+                if (leftover >= mag.getCount()) continue; // nothing inserted: discard copy
+                if (!PlayerData.set(player, slot, container)) continue; // cannot persist: try next
+                if (leftover == 0) return slot == PlayerData.EquipSlot.RIG
+                    ? ReturnResult.EQUIPPED_RIG : ReturnResult.EQUIPPED_BACKPACK;
+                mag.setCount(leftover);
+            }
+        }
+        if (scope.includesCarried()) {
+            for (PlayerData.EquipSlot kind : PlayerData.EquipSlot.values()) { // rigs before backpacks
+                List<ItemStack> all = new ArrayList<>(player.getInventory().items);
+                all.add(player.getOffhandItem());
+                for (ItemStack container : all) {
+                    if (PlayerData.slotOf(container) != kind) continue;
+                    ContainerItem ci = (ContainerItem) container.getItem();
+                    int leftover = GridStore.insert(container, ci.cols, ci.rows, mag);
+                    if (leftover >= mag.getCount()) continue;
+                    player.getInventory().setChanged();
+                    if (leftover == 0) return ReturnResult.CARRIED_CONTAINER;
+                    mag.setCount(leftover);
+                }
+            }
+        }
+        if (player.getOffhandItem().isEmpty()) {
+            player.setItemSlot(EquipmentSlot.OFFHAND, mag);
+            player.getInventory().setChanged();
+            return ReturnResult.OFFHAND;
+        }
+        player.drop(mag, false);
+        return ReturnResult.DROPPED;
+    }
+
+    /**
+     * Would returnMagazine find a non-drop home for mag, assuming the
+     * candidate `freeing` (may be null) is extracted first? Replacement for
+     * the spaceAfterExtract pre-check in Events.completeMagSwap when
+     * DROP_OLD_MAG_IF_FULL is off. Magazines are stacksTo(1), so no merge
+     * cases need simulating.
+     */
+    public static boolean hasReturnSpace(ServerPlayer player, ItemStack mag, Scope scope, Candidate freeing) {
+        if (mag == null || mag.isEmpty()) return true;
+        if (player.getInventory().getFreeSlot() >= 0) return true;
+        if (player.getOffhandItem().isEmpty()) return true;
+        if (freeing != null && (freeing.kind() == LocationKind.INVENTORY_SLOT
+                || freeing.kind() == LocationKind.OFFHAND)) return true;
+        if (scope.includesEquipped()) {
+            for (PlayerData.EquipSlot slot : PlayerData.EquipSlot.values()) {
+                int remove = freeing != null && freeing.kind() == LocationKind.EQUIPPED_CONTAINER
+                    && freeing.slot() == slot ? freeing.placementIndex() : -1;
+                ItemStack container = PlayerData.get(player, slot);
+                if (PlayerData.slotOf(container) == slot && containerHasSpot(container, mag, remove)) return true;
+            }
+        }
+        if (scope.includesCarried()) {
+            List<ItemStack> all = new ArrayList<>(player.getInventory().items);
+            all.add(player.getOffhandItem()); // index items.size() = offhand
+            for (int i = 0; i < all.size(); i++) {
+                ItemStack container = all.get(i);
+                if (PlayerData.slotOf(container) == null) continue;
+                boolean isFreeing = freeing != null && freeing.kind() == LocationKind.CARRIED_CONTAINER
+                    && PlayerData.slotOf(container) == freeing.slot()
+                    && (freeing.containerUuid() != null
+                        ? container.hasTag() && container.getTag().hasUUID("tarkovtacz_uuid")
+                            && freeing.containerUuid().equals(container.getTag().getUUID("tarkovtacz_uuid"))
+                        : i == (freeing.inventorySlot() >= 0 ? freeing.inventorySlot()
+                            : player.getInventory().items.size()));
+                if (containerHasSpot(container, mag, isFreeing ? freeing.placementIndex() : -1)) return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean containerHasSpot(ItemStack container, ItemStack mag, int removeIndex) {
+        if (!(container.getItem() instanceof ContainerItem ci) || ci.secure) return false;
+        List<GridStore.Placement> placements = GridStore.load(container);
+        if (removeIndex >= 0 && removeIndex < placements.size()) placements.remove(removeIndex);
+        int[] size = ItemSizes.sizeOf(mag);
+        return GridMath.findSpot(ci.cols, ci.rows, GridStore.rects(placements), size[0], size[1]) != null;
+    }
+}

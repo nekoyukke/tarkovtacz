@@ -4,12 +4,16 @@ import com.mojang.brigadier.arguments.*;
 import com.nekoyukke.tarkovtacz.grid.*;
 import com.nekoyukke.tarkovtacz.gun.*;
 import com.nekoyukke.tarkovtacz.item.*;
+import com.nekoyukke.tarkovtacz.health.BodyHealth;
+import com.nekoyukke.tarkovtacz.player.PlayerData;
+import com.nekoyukke.tarkovtacz.weight.Weights;
 import com.tacz.guns.api.TimelessAPI;
 import com.tacz.guns.api.event.common.*;
 import com.tacz.guns.api.item.*;
 import com.tacz.guns.resource.index.CommonGunIndex;
 import com.tacz.guns.resource.pojo.data.gun.FeedType;
 import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.core.BlockPos;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -175,7 +179,7 @@ public final class Events {
                 }).orElse(2.0);
                 int cap = GunState.magCapacity(candidate);
                 double capFactor = cap >= 100 ? 1.6 : cap >= 60 ? 1.3 : cap >= 40 ? 1.1 : 1.0;
-                long ticks = Math.max(10, Math.round(seconds * 20 * prof.reloadMul * capFactor));
+                long ticks = Math.max(10, Math.round(seconds * 20 * prof.reloadMul * capFactor * armReloadFactor(player)));
                 long now = now();
                 MAG_TASKS.put(player.getUUID(), new MagTask(gun, gunIdOf(gun), now + ticks, now, false));
                 player.level().playSound(null, player.blockPosition(), SoundEvents.CROSSBOW_LOADING_START, SoundSource.PLAYERS, 0.6f, 0.8f);
@@ -285,43 +289,14 @@ public final class Events {
         }
     }
 
-    /** Find best fitting magazine (fullest). peekOnly=false still does not remove it. */
+    /** Find best fitting magazine (fullest) across the configured search
+     *  scope (inventory + carried/equipped containers). Snapshot only. */
     static ItemStack findMagazine(ServerPlayer player, ItemStack gun, Profile prof, boolean allowEmpty) {
-        String caliber = caliberOf(gun);
-        ItemStack best = ItemStack.EMPTY; int bestCount = -1;
-        for (ItemStack s : player.getInventory().items) {
-            int n = magScore(s, prof, caliber, allowEmpty);
-            if (n > bestCount) { bestCount = n; best = s; }
-        }
-        int offScore = magScore(player.getOffhandItem(), prof, caliber, allowEmpty);
-        if (offScore > bestCount) { bestCount = offScore; best = player.getOffhandItem(); }
-        return bestCount < 0 ? ItemStack.EMPTY : best;
-    }
-    private static int magScore(ItemStack s, Profile prof, String caliber, boolean allowEmpty) {
-        if (!(s.getItem() instanceof MagazineItem)) return -1;
-        List<GunState.Round> q = GunState.queue(s);
-        if (q.isEmpty() && !allowEmpty) return -1;
-        return FamilyTable.fits(GunState.magFamily(s), GunState.magAmmoId(s), q.isEmpty(), prof.family, caliber) ? q.size() : -1;
-    }
-    /** Remove one specific magazine stack (by identity) from player inventory only. */
-    private static boolean extractMagazine(ServerPlayer player, ItemStack target) {
-        List<ItemStack> items = player.getInventory().items;
-        for (int i = 0; i < items.size(); i++) if (items.get(i) == target) { items.set(i, ItemStack.EMPTY); return true; }
-        if (player.getOffhandItem() == target) {
-            player.setItemSlot(net.minecraft.world.entity.EquipmentSlot.OFFHAND, ItemStack.EMPTY);
-            return true;
-        }
-        return false;
+        return MagSearch.findBest(player, gun, prof, allowEmpty)
+            .map(c -> c.snapshot()).orElse(ItemStack.EMPTY);
     }
     private static void returnMagazine(ServerPlayer player, ItemStack mag) {
-        if (player.getInventory().add(mag)) return;
-        if (player.getOffhandItem().isEmpty()) {
-            player.setItemSlot(net.minecraft.world.entity.EquipmentSlot.OFFHAND, mag);
-            return;
-        }
-        // completeMagSwap pre-checks space when dropping is disabled, so
-        // reaching here with the config off should not happen; never vanish.
-        player.drop(mag, false);
+        MagSearch.returnMagazine(player, mag);
     }
     private static int currentMagRounds(ItemStack gun) {
         IGun g = IGun.getIGunOrNull(gun);
@@ -331,8 +306,10 @@ public final class Events {
         ItemStack gun = task.gun();
         Profile prof = TarkovTacz.profileOf(gun);
         if (prof == null) return;
-        ItemStack candidate = findMagazine(player, gun, prof, false);
-        if (candidate.isEmpty()) { msg(player, "msg.tarkovtacz.no_magazine", prof.family); return; }
+        var candOpt = MagSearch.findBest(player, gun, prof, false);
+        if (candOpt.isEmpty()) { msg(player, "msg.tarkovtacz.no_magazine", prof.family); return; }
+        MagSearch.Candidate candRef = candOpt.get();
+        ItemStack candidate = candRef.snapshot();
         // Re-validate at completion: state may have changed during the swap timer.
         if (GunState.queue(candidate).size() <= currentMagRounds(gun)) {
             msg(player, "msg.tarkovtacz.no_better_magazine"); return;
@@ -341,14 +318,14 @@ public final class Events {
             msg(player, "msg.tarkovtacz.mag_over_capacity", prof.capFor(prof.family)); return;
         }
         boolean willReturnOld = !GunState.magFamilyInGun(gun).isEmpty() || currentMagRounds(gun) > 0;
-        boolean spaceAfterExtract = player.getInventory().getFreeSlot() >= 0
-            || player.getOffhandItem().isEmpty() || player.getOffhandItem() == candidate
-            || player.getInventory().items.contains(candidate);
+        boolean spaceAfterExtract = MagSearch.hasReturnSpace(player,
+            TarkovTacz.makeMagazine(prof.family, Math.max(1, GunState.magCapacity(candidate))),
+            MagSearch.Scope.fromConfig(), candRef);
         if (willReturnOld && !task.fast() && !Config.DROP_OLD_MAG_IF_FULL.get() && !spaceAfterExtract) {
             msg(player, "msg.tarkovtacz.no_space_old_mag"); return; // abort: nothing moved
         }
-        ItemStack newMag = candidate.copy();
-        if (!extractMagazine(player, candidate)) return; // vanished: abort, nothing lost
+        ItemStack newMag = MagSearch.extract(player, candRef);
+        if (newMag.isEmpty()) return; // vanished/changed: abort, nothing lost
         int total = TarkovTacz.totalRounds(gun);
         List<GunState.Round> oldQueue = GunState.resync(GunState.queue(gun), total, caliberOf(gun));
         IGun iGun = IGun.getIGunOrNull(gun);
@@ -635,6 +612,12 @@ public final class Events {
         if ((now + player.getId()) % 10 == 0) checkArcanaSwitch(player.getMainHandItem());
         processStarter(player);
         processMagCheck(player, now);
+        processWeightAndBody(player, now);
+        if (player.containerMenu instanceof ChestGridMenu chestMenu) {
+            if (chestMenu.advanceSearch(Config.CHEST_SEARCH_TICKS.get()))
+                player.level().playSound(null, player.blockPosition(), SoundEvents.ITEM_PICKUP, SoundSource.PLAYERS, 0.3f, 1.2f);
+            if (now % 20 == 0) saveSearchState(player, chestMenu);
+        }
         MagTask mag = MAG_TASKS.get(player.getUUID());
         if (mag != null) {
             if (player.getMainHandItem() != mag.gun() || player.isDeadOrDying()) {
@@ -729,7 +712,12 @@ public final class Events {
     }
     @SubscribeEvent
     public static void onDrops(LivingDropsEvent e) {
-        if (!(e.getEntity() instanceof ServerPlayer player) || !Config.SECURE_POUCH_KEEP.get()) return;
+        if (!(e.getEntity() instanceof ServerPlayer player)) return;
+        // Worn rig/backpack drop with the rest of the inventory. Secure pouch
+        // is carried-only (not equippable), so no interaction with pouch keep.
+        for (ItemStack worn : PlayerData.extractAllForDeath(player))
+            e.getDrops().add(new ItemEntity(player.level(), player.getX(), player.getY(), player.getZ(), worn));
+        if (!Config.SECURE_POUCH_KEEP.get()) return;
         List<ItemStack> pouches = new ArrayList<>();
         e.getDrops().removeIf(drop -> {
             if (drop.getItem().getItem() instanceof ContainerItem ci && ci.secure) {
@@ -750,6 +738,15 @@ public final class Events {
     public static void onClone(PlayerEvent.Clone e) {
         // transient per-player state must not leak across death/respawn
         clearPlayerState(e.getOriginal().getUUID());
+        boolean keepInv = e.getEntity().level().getGameRules()
+            .getBoolean(net.minecraft.world.level.GameRules.RULE_KEEPINVENTORY);
+        for (ItemStack leftover : PlayerData.handleClone(e.getOriginal(), e.getEntity(), e.isWasDeath(), keepInv))
+            TarkovTacz.giveOrDrop(e.getEntity(), leftover);
+        if (e.isWasDeath()) BodyHealth.clear(e.getEntity()); // fresh body on respawn
+        else { // dimension return: carry body state over explicitly
+            BodyHealth body = BodyHealth.load(e.getOriginal());
+            BodyHealth.save(e.getEntity(), body);
+        }
         if (!e.isWasDeath()) return;
         var data = persistentData(e.getOriginal());
         if (!data.contains(POUCH_STASH_KEY)) return;
@@ -768,6 +765,8 @@ public final class Events {
                 com.nekoyukke.tarkovtacz.net.Net.sendTypes(sp, AmmoTypes.sourceJson());
             for (int i = 0; i < sp.getInventory().getContainerSize(); i++)
                 trimOverCapacity(sp, sp.getInventory().getItem(i));
+            applyMedicalConfig();
+            syncStatus(sp);
         }
     }
     /** Internal-feed gun above base capacity (extended-mag attachment, or a
@@ -1054,5 +1053,241 @@ public final class Events {
         int cap = TarkovTacz.standardCapacity(gun);
         TarkovTacz.giveOrDrop(player, TarkovTacz.makeMagazine(prof.family, Math.min(cap, prof.capFor(prof.family))));
         msg(player, "msg.tarkovtacz.starter_magazine", prof.family);
+    }
+
+    // ================= v1.4.0: weight / body / equip / chest grid =================
+    private static final java.util.UUID WEIGHT_MODIFIER_ID =
+        java.util.UUID.fromString("7a3c1e20-1400-4000-8000-000000000001");
+    private static final Map<UUID, Float> LAST_WEIGHT = new ConcurrentHashMap<>();
+    private static final Map<UUID, Float> LAST_HEALTH = new ConcurrentHashMap<>();
+    private static boolean bleedGuard = false;
+
+    static void applyMedicalConfig() {
+        MedicalItems.painkillerDurationTicks = Config.PAINKILLER_TICKS.get();
+        MedicalItems.medkitMaxCharges = Config.MEDKIT_CHARGES.get();
+        MedicalItems.medkitHealPerCharge = Config.MEDKIT_HEAL.get().floatValue();
+        Weights.setOverrides(new ArrayList<>(Config.WEIGHT_OVERRIDES.get()));
+    }
+    private static Weights.PenaltyParams penaltyParams() {
+        return new Weights.PenaltyParams(Config.WEIGHT_SOFT_LIMIT.get(), Config.WEIGHT_HARD_LIMIT.get(),
+            Config.WEIGHT_SPEED_PENALTY.get(), Config.WEIGHT_JUMP_PENALTY.get(),
+            1.0 + Config.WEIGHT_HUNGER_FACTOR.get());
+    }
+    public static double totalWeightKg(ServerPlayer player) {
+        double kg = Weights.totalWeightKg(player);
+        kg += Weights.weightOf(player.containerMenu.getCarried());
+        for (ItemStack worn : PlayerData.equippedStacks(player)) kg += Weights.weightOf(worn);
+        return kg;
+    }
+    private static double armReloadFactor(ServerPlayer player) {
+        if (!Config.ENABLE_LIMB_DAMAGE.get()) return 1.0;
+        return BodyHealth.load(player).aimSwayMultiplier();
+    }
+    public static void syncStatus(ServerPlayer player) {
+        BodyHealth body = BodyHealth.load(player);
+        float[] hp = new float[BodyHealth.Part.values().length];
+        int bleed = 0, fracture = 0;
+        for (BodyHealth.Part part : BodyHealth.Part.values()) {
+            hp[part.ordinal()] = (float) body.hp(part);
+            if (body.isBleeding(part)) bleed |= 1 << part.ordinal();
+            if (body.isFractured(part)) fracture |= 1 << part.ordinal();
+        }
+        float kg = Config.ENABLE_WEIGHT.get() && !player.getAbilities().instabuild
+            ? (float) totalWeightKg(player) : -1f;
+        com.nekoyukke.tarkovtacz.net.Net.sendStatus(player,
+            new com.nekoyukke.tarkovtacz.net.Net.StatusSync(kg, hp, bleed, fracture, body.painkillerTicks()));
+    }
+    private static void processWeightAndBody(ServerPlayer player, long now) {
+        if ((now + player.getId()) % 10 != 0) return;
+        applyMedicalConfig();
+        boolean creative = player.getAbilities().instabuild;
+        BodyHealth body = BodyHealth.load(player);
+        boolean bodyDirty = false;
+        // painkiller countdown + bleeding (10-tick cadence)
+        if (body.painkillerTicks() > 0) { body.tickPainkiller(10); bodyDirty = true; }
+        if (Config.ENABLE_LIMB_DAMAGE.get() && !creative && now % 40 == 0 && body.anyBleeding()) {
+            for (BodyHealth.Part part : BodyHealth.Part.values()) {
+                if (!body.isBleeding(part)) continue;
+                BodyHealth.DamageResult r = body.applyDamage(part, 1.0f);
+                if (r.lethal()) { BodyHealth.save(player, body); player.kill(); return; }
+            }
+            bodyDirty = true;
+            bleedGuard = true;
+            try { player.hurt(player.damageSources().magic(), 0.5f); }
+            finally { bleedGuard = false; }
+            if (body.isBlackedOut(BodyHealth.Part.STOMACH))
+                player.causeFoodExhaustion(0.5f);
+        }
+        // vanilla healing (food regen, potions) slowly restores limbs too
+        float health = player.getHealth();
+        Float lastHealth = LAST_HEALTH.put(player.getUUID(), health);
+        if (Config.ENABLE_LIMB_DAMAGE.get() && lastHealth != null && health > lastHealth
+                && body.hasHealableDamage()) {
+            body.healMostDamaged((float) ((health - lastHealth) * Config.LIMB_DAMAGE_SCALE.get()));
+            bodyDirty = true;
+        }
+        if (bodyDirty) BodyHealth.save(player, body);
+        // movement penalty: weight x limb state, one transient modifier
+        double mul = 1.0;
+        double kg = 0;
+        if (!creative) {
+            if (Config.ENABLE_WEIGHT.get()) {
+                kg = totalWeightKg(player);
+                mul *= Weights.speedMultiplier(kg, penaltyParams());
+                if (kg >= Config.WEIGHT_HARD_LIMIT.get() && player.isSprinting()) {
+                    player.setSprinting(false);
+                    if (now % 100 == 0) msg(player, "msg.tarkovtacz.overweight");
+                }
+                if (player.isSprinting() || player.getDeltaMovement().horizontalDistanceSqr() > 0.01)
+                    player.causeFoodExhaustion((float) (0.01 * (Weights.hungerMultiplier(kg, penaltyParams()) - 1.0)));
+            }
+            if (Config.ENABLE_LIMB_DAMAGE.get()) mul *= body.limbSpeedMultiplier();
+        }
+        var attr = player.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MOVEMENT_SPEED);
+        if (attr != null) {
+            attr.removeModifier(WEIGHT_MODIFIER_ID);
+            if (Math.abs(mul - 1.0) > 0.001)
+                attr.addTransientModifier(new net.minecraft.world.entity.ai.attributes.AttributeModifier(
+                    WEIGHT_MODIFIER_ID, "tarkovtacz weight/limb", mul - 1.0,
+                    net.minecraft.world.entity.ai.attributes.AttributeModifier.Operation.MULTIPLY_TOTAL));
+        }
+        Float lastKg = LAST_WEIGHT.get(player.getUUID());
+        if (bodyDirty || lastKg == null || Math.abs(lastKg - kg) > 0.1) {
+            LAST_WEIGHT.put(player.getUUID(), (float) kg);
+            syncStatus(player);
+        }
+    }
+    @SubscribeEvent
+    public static void onJump(net.minecraftforge.event.entity.living.LivingEvent.LivingJumpEvent e) {
+        if (!(e.getEntity() instanceof ServerPlayer player)) return;
+        if (!Config.ENABLE_WEIGHT.get() || player.getAbilities().instabuild) return;
+        double mul = Weights.jumpMultiplier(totalWeightKg(player), penaltyParams());
+        if (Config.ENABLE_LIMB_DAMAGE.get())
+            mul *= Math.max(0.4, BodyHealth.load(player).limbSpeedMultiplier());
+        if (mul < 0.999) {
+            var v = player.getDeltaMovement();
+            player.setDeltaMovement(v.x, v.y * mul, v.z);
+        }
+    }
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onLimbHurt(LivingHurtEvent e) {
+        if (bleedGuard || !Config.ENABLE_LIMB_DAMAGE.get()) return;
+        if (!(e.getEntity() instanceof ServerPlayer player)) return;
+        if (player.getAbilities().instabuild || e.getAmount() <= 0) return;
+        var source = e.getSource();
+        String msgId = source.getMsgId();
+        BodyHealth.DamageKind kind;
+        if (source.is(net.minecraft.tags.DamageTypeTags.IS_FALL)) kind = BodyHealth.DamageKind.FALL;
+        else if (source.is(net.minecraft.tags.DamageTypeTags.IS_EXPLOSION)) kind = BodyHealth.DamageKind.EXPLOSION;
+        else if (msgId.contains("tacz") || msgId.contains("gun") || msgId.contains("bullet")
+                || source.getDirectEntity() instanceof net.minecraft.world.entity.projectile.Projectile)
+            kind = BodyHealth.DamageKind.GUNSHOT;
+        else if (source.getEntity() instanceof LivingEntity) kind = BodyHealth.DamageKind.MELEE;
+        else kind = BodyHealth.DamageKind.OTHER;
+        double relHeight = 0.65;
+        var direct = source.getDirectEntity();
+        if (direct != null && direct != source.getEntity())
+            relHeight = (direct.getY() - player.getY()) / Math.max(0.1, player.getBbHeight());
+        else if (source.getEntity() instanceof LivingEntity attacker)
+            relHeight = (attacker.getEyeY() - player.getY()) / Math.max(0.1, player.getBbHeight());
+        BodyHealth body = BodyHealth.load(player);
+        BodyHealth.Part part = BodyHealth.estimatePart(relHeight, kind, RNG);
+        BodyHealth.DamageResult r = body.applyDamage(part,
+            (float) (e.getAmount() * Config.LIMB_DAMAGE_SCALE.get()), kind, RNG,
+            Config.BLEED_CHANCE.get(), Config.FRACTURE_CHANCE.get());
+        BodyHealth.save(player, body);
+        syncStatus(player);
+        if (r.lethal() && player.isAlive()) player.kill();
+    }
+
+    // ---------- equip keys ----------
+    public static void handleEquipAction(ServerPlayer player, int action) {
+        if (!Config.ENABLE_EQUIP.get() && action < 2) return;
+        PlayerData.EquipSlot slot = (action % 2 == 0)
+            ? PlayerData.EquipSlot.RIG : PlayerData.EquipSlot.BACKPACK;
+        if (action >= 2) { // unequip into inventory (or drop, never vanish)
+            ItemStack worn = PlayerData.clear(player, slot);
+            if (!worn.isEmpty()) {
+                TarkovTacz.giveOrDrop(player, worn);
+                msg(player, "msg.tarkovtacz.unequipped", worn.getHoverName());
+                syncStatus(player);
+            }
+            return;
+        }
+        if (!Config.ENABLE_GRID.get()) return;
+        ItemStack worn = PlayerData.get(player, slot);
+        if (worn.isEmpty()) { msg(player, "msg.tarkovtacz.nothing_equipped"); return; }
+        if (!(worn.getItem() instanceof ContainerItem ci)) return;
+        UUID uuid = PlayerData.prepareOpen(player, slot);
+        if (uuid == null) return;
+        int ordinal = slot.ordinal();
+        net.minecraftforge.network.NetworkHooks.openScreen(player, new net.minecraft.world.SimpleMenuProvider(
+            (id, inv, p) -> new GridMenu(id, inv, net.minecraft.world.InteractionHand.MAIN_HAND, uuid, ci.cols, ci.rows, ordinal),
+            worn.getHoverName()),
+            buf -> { buf.writeEnum(net.minecraft.world.InteractionHand.MAIN_HAND); buf.writeUUID(uuid);
+                     buf.writeVarInt(ci.cols); buf.writeVarInt(ci.rows); buf.writeByte(ordinal); });
+    }
+
+    // ---------- chest grid ----------
+    private static final String SEARCH_KEY = "tarkovtacz_search";
+    private static String searchId(ServerPlayer player, BlockPos pos) {
+        return player.level().dimension().location() + "@" + pos.asLong();
+    }
+    private static void saveSearchState(ServerPlayer player, ChestGridMenu menu) {
+        var data = persistentData(player);
+        net.minecraft.nbt.CompoundTag all = data.contains(SEARCH_KEY)
+            ? data.getCompound(SEARCH_KEY) : new net.minecraft.nbt.CompoundTag();
+        boolean[] revealed = menu.getRevealedSlots();
+        byte[] bytes = new byte[revealed.length];
+        for (int i = 0; i < revealed.length; i++) bytes[i] = (byte) (revealed[i] ? 1 : 0);
+        all.putByteArray(searchId(player, menu.pos), bytes);
+        // cap stored containers: drop arbitrary old entries beyond 64
+        while (all.getAllKeys().size() > 64) {
+            String first = all.getAllKeys().iterator().next();
+            if (first.equals(searchId(player, menu.pos))) break;
+            all.remove(first);
+        }
+        data.put(SEARCH_KEY, all);
+    }
+    private static boolean[] loadSearchState(ServerPlayer player, BlockPos pos, int size) {
+        var data = persistentData(player);
+        if (!data.contains(SEARCH_KEY)) return null;
+        byte[] bytes = data.getCompound(SEARCH_KEY).getByteArray(searchId(player, pos));
+        if (bytes.length == 0) return null;
+        boolean[] out = new boolean[size];
+        for (int i = 0; i < Math.min(size, bytes.length); i++) out[i] = bytes[i] != 0;
+        return out;
+    }
+    @SubscribeEvent
+    public static void onRightClickBlock(PlayerInteractEvent.RightClickBlock e) {
+        if (e.getLevel().isClientSide || !(e.getEntity() instanceof ServerPlayer player)) return;
+        if (!Config.ENABLE_CHEST_GRID.get() || !Config.ENABLE_GRID.get()) return;
+        if (player.isShiftKeyDown() || player.isSpectator()) return;
+        if (e.getHand() != net.minecraft.world.InteractionHand.MAIN_HAND) return; // event fires per hand
+        BlockPos pos = e.getPos();
+        var state = e.getLevel().getBlockState(pos);
+        net.minecraft.world.Container container = null;
+        if (state.getBlock() instanceof net.minecraft.world.level.block.ChestBlock chest)
+            container = net.minecraft.world.level.block.ChestBlock.getContainer(chest, state, e.getLevel(), pos, false);
+        else if (e.getLevel().getBlockEntity(pos) instanceof net.minecraft.world.Container c
+                && (state.getBlock() instanceof net.minecraft.world.level.block.BarrelBlock
+                    || state.getBlock() instanceof net.minecraft.world.level.block.ShulkerBoxBlock))
+            container = c;
+        if (container == null) return;
+        if (container instanceof net.minecraft.world.level.block.entity.RandomizableContainerBlockEntity rc)
+            rc.unpackLootTable(player);
+        e.setCanceled(true);
+        e.setCancellationResult(net.minecraft.world.InteractionResult.SUCCESS);
+        int cols = Config.CHEST_GRID_COLS.get();
+        int rows = ChestGridMenu.computeRows(container, cols);
+        net.minecraft.world.Container cont = container;
+        boolean[] saved = loadSearchState(player, pos, cont.getContainerSize());
+        net.minecraftforge.network.NetworkHooks.openScreen(player, new net.minecraft.world.SimpleMenuProvider(
+            (id, inv, p) -> {
+                ChestGridMenu menu = new ChestGridMenu(id, inv, cont, pos, cols, rows);
+                if (saved != null) menu.setRevealedSlots(saved);
+                return menu;
+            }, state.getBlock().getName()),
+            buf -> ChestGridMenu.writeOpenData(buf, pos, cols, rows, cont.getContainerSize()));
     }
 }

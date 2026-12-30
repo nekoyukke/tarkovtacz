@@ -1,6 +1,8 @@
 package com.nekoyukke.tarkovtacz;
 
-import com.nekoyukke.tarkovtacz.grid.GridMath;
+import com.nekoyukke.tarkovtacz.grid.*;
+import com.nekoyukke.tarkovtacz.health.BodyHealth;
+import com.nekoyukke.tarkovtacz.weight.Weights;
 import com.nekoyukke.tarkovtacz.gun.*;
 import org.junit.jupiter.api.Test;
 import java.util.*;
@@ -770,5 +772,82 @@ class LogicTest {
         assertFalse(ArcanaCompat.isArcanaModId("tacz"));
         assertFalse(ArcanaCompat.isArcanaModId("tarkovtacz"));
         assertFalse(ArcanaCompat.isArcanaModId(null));
+    }
+
+    // ---- v1.4.0 ----
+    @Test void weightTablesAndPenalty() {
+        assertEquals(0.012, Weights.roundWeightKg("tacz:556x45"), 1e-9);
+        assertEquals(0.045, Weights.roundWeightKg("eft:12g_7"), 1e-9);
+        assertEquals(3.6, Weights.gunTypeWeightKg("rifle"), 1e-9);
+        assertEquals(0.2, Weights.magEmptyWeightKg("stanag", 30), 1e-9);
+        var p = new Weights.PenaltyParams(25, 60, 0.45, 0.4, 3.0);
+        assertEquals(1.0, Weights.speedMultiplier(25, p), 1e-9);
+        assertEquals(0.55, Weights.speedMultiplier(60, p), 1e-9);
+        assertEquals(0.6, Weights.jumpMultiplier(60, p), 1e-9);
+        assertEquals(3.0, Weights.hungerMultiplier(60, p), 1e-9);
+        assertEquals(1.0, Weights.hungerMultiplier(10, p), 1e-9);
+        var ov = Weights.parseOverrides(List.of("minecraft:stick=0.5", "bad", "x:y=nan"));
+        assertEquals(0.5, ov.get("minecraft:stick"), 1e-9);
+        assertFalse(ov.containsKey("x:y"));
+    }
+    @Test void bodyDamageSpreadAndLethal() {
+        BodyHealth body = new BodyHealth();
+        assertEquals(440, body.totalHp(), 0.01);
+        var r1 = body.applyDamage(BodyHealth.Part.ARM_L, 20f);
+        assertEquals(20f, r1.appliedToPart(), 0.01);
+        assertEquals(40, body.hp(BodyHealth.Part.ARM_L), 0.01);
+        var r2 = body.applyDamage(BodyHealth.Part.ARM_L, 100f);
+        assertEquals(40f, r2.appliedToPart(), 0.01);
+        assertEquals(60f, r2.spread(), 0.01);
+        assertFalse(r2.lethal());
+        assertEquals(0, body.heal(BodyHealth.Part.ARM_L, 10f), 0.01); // blacked: no heal
+        BodyHealth head = new BodyHealth();
+        assertTrue(head.applyDamage(BodyHealth.Part.HEAD, 35f).lethal());
+    }
+    @Test void bodyEstimateAndNbtRoundTrip() {
+        assertEquals(BodyHealth.Part.HEAD,
+            BodyHealth.estimatePart(0.95, BodyHealth.DamageKind.GUNSHOT, null));
+        BodyHealth.Part fall = BodyHealth.estimatePart(0.5, BodyHealth.DamageKind.FALL, new Random(1));
+        assertTrue(fall.isLeg());
+        BodyHealth body = new BodyHealth();
+        body.applyDamage(BodyHealth.Part.LEG_L, 30f);
+        body.setBleeding(BodyHealth.Part.LEG_L, true);
+        body.setFractured(BodyHealth.Part.LEG_L, true);
+        body.applyPainkiller(1000);
+        BodyHealth back = BodyHealth.load(body.save());
+        assertEquals(body.hp(BodyHealth.Part.LEG_L), back.hp(BodyHealth.Part.LEG_L), 0.01);
+        assertTrue(back.isBleeding(BodyHealth.Part.LEG_L));
+        assertTrue(back.isFractured(BodyHealth.Part.LEG_L));
+        assertEquals(1000, back.painkillerTicks());
+        assertEquals(1.0, back.limbSpeedMultiplier(), 1e-9); // painkiller suppresses
+    }
+    @Test void chestPackAndSearch() {
+        int[] ws = {5, 1, 6}, hs = {2, 1, 2};
+        boolean[] present = {true, true, true};
+        int[][] packed = ChestGridMenu.packSizes(ws, hs, present, 12, 3);
+        assertNotNull(packed);
+        boolean[] revealed = {true, false, false};
+        assertEquals(1, ChestGridMenu.nextUnrevealed(revealed, present));
+        assertEquals(1, ChestGridMenu.countRevealed(revealed, present));
+        int rows = ChestGridMenu.computeRowsPure(ws, hs, present, 12, 10, 3);
+        assertTrue(rows >= 3 && rows <= 10);
+    }
+    @Test void attachmentSizeBonus() {
+        var table = AttachmentSizes.parseBonusTable(List.of("suppressor=1", "muzzle=0", "stock=0"));
+        assertEquals(1, AttachmentSizes.bonusFor(
+            com.tacz.guns.api.item.attachment.AttachmentType.MUZZLE, "tacz:suppressor_556", table));
+        assertEquals(0, AttachmentSizes.bonusFor(
+            com.tacz.guns.api.item.attachment.AttachmentType.MUZZLE, "tacz:compensator", table));
+        assertArrayEquals(new int[]{6, 2}, AttachmentSizes.applyBonus(new int[]{5, 2}, 1));
+    }
+    @Test void magSearchScopeParsing() {
+        assertEquals(MagSearch.Scope.INVENTORY, MagSearch.Scope.fromConfig("inventory"));
+        assertEquals(MagSearch.Scope.CONTAINERS, MagSearch.Scope.fromConfig("containers"));
+        assertEquals(MagSearch.Scope.EQUIPPED, MagSearch.Scope.fromConfig("equipped"));
+        assertEquals(MagSearch.Scope.ALL, MagSearch.Scope.fromConfig("all"));
+        assertEquals(MagSearch.Scope.ALL, MagSearch.Scope.fromConfig("bogus"));
+        assertTrue(MagSearch.Scope.ALL.includesCarried());
+        assertTrue(MagSearch.Scope.ALL.includesEquipped());
+        assertFalse(MagSearch.Scope.INVENTORY.includesCarried());
     }
 }

@@ -27,8 +27,10 @@ import java.util.List;
 public final class Client {
     public static final KeyMapping CLEAR_JAM = new KeyMapping("key.tarkovtacz.clear_jam", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_U, "key.categories.tarkovtacz");
     public static final KeyMapping MAG_CHECK = new KeyMapping("key.tarkovtacz.mag_check", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_Y, "key.categories.tarkovtacz");
+    public static final KeyMapping OPEN_RIG = new KeyMapping("key.tarkovtacz.open_rig", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_N, "key.categories.tarkovtacz");
+    public static final KeyMapping OPEN_BACKPACK = new KeyMapping("key.tarkovtacz.open_backpack", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_B, "key.categories.tarkovtacz");
     private Client() {}
-    @SubscribeEvent public static void keys(RegisterKeyMappingsEvent e) { e.register(CLEAR_JAM); e.register(MAG_CHECK); }
+    @SubscribeEvent public static void keys(RegisterKeyMappingsEvent e) { e.register(CLEAR_JAM); e.register(MAG_CHECK); e.register(OPEN_RIG); e.register(OPEN_BACKPACK); }
     @SubscribeEvent public static void screens(FMLClientSetupEvent e) { e.enqueueWork(() -> {
         // MenuScreens.register is private in Mojang mappings (widened by Forge AT in dev);
         // reflection keeps this compiling against plain official mappings too.
@@ -52,15 +54,20 @@ public final class Client {
                             default -> null;
                         };
                     }
+                    if (args[0] instanceof ChestGridMenu cm)
+                        return new ChestGridScreen(cm, (Inventory) args[1], (Component) args[2]);
                     return new GridScreen((GridMenu) args[0], (Inventory) args[1], (Component) args[2]);
                 });
             m.invoke(null, TarkovTacz.GRID_MENU.get(), proxy);
+            m.invoke(null, TarkovTacz.CHEST_MENU.get(), proxy);
+            ChestGridScreen.clickSender = (x, y, shift) -> Net.CHANNEL.sendToServer(new Net.ChestClick(x, y, shift));
         } catch (Exception ex) { throw new RuntimeException(ex); }
     }); }
     @SubscribeEvent public static void overlays(RegisterGuiOverlaysEvent e) {
         e.registerAbove(VanillaGuiOverlay.HOTBAR.id(), "tarkovtacz_hud", (gui, g, partial, w, h) -> {
             Minecraft mc = Minecraft.getInstance();
             if (mc.player == null || mc.options.hideGui) return;
+            drawStatusHud(gui, g, w, h);
             ItemStack gun = mc.player.getMainHandItem();
             if (IGun.getIGunOrNull(gun) == null) return;
             GunState.Round head = GunState.headRound(gun); // head only: no full queue decode per frame
@@ -88,6 +95,36 @@ public final class Client {
             int color = jam != null ? 0xFF5555 : 0xFFFFFF;
             g.drawString(mc.font, text, w - mc.font.width(text) - 8, h - 28, color, true);
         });
+    }
+    private static void drawStatusHud(Object gui, GuiGraphics g, int w, int h) {
+        Minecraft mc = Minecraft.getInstance();
+        int y = h - 42;
+        if (Net.clientWeightKg >= 0) {
+            String text = String.format("%.1f kg", Net.clientWeightKg);
+            int color = Net.clientWeightKg >= 60 ? 0xFF5555 : Net.clientWeightKg >= 25 ? 0xFFCC55 : 0xAAAAAA;
+            g.drawString(mc.font, text, w - mc.font.width(text) - 8, y, color, true);
+            y -= 11;
+        }
+        float[] hp = Net.clientBodyHp;
+        if (hp != null && hp.length == 7) {
+            String[] labels = {"HD", "TH", "ST", "AL", "AR", "LL", "LR"};
+            float[] max = {35, 85, 70, 60, 60, 65, 65};
+            StringBuilder sb = new StringBuilder();
+            boolean anyDamage = false;
+            for (int i = 0; i < 7; i++) {
+                if (hp[i] < max[i] - 0.5) anyDamage = true;
+                sb.append(labels[i]).append((int) Math.ceil(hp[i]));
+                if ((Net.clientBleedMask & (1 << i)) != 0) sb.append("~");
+                if ((Net.clientFractureMask & (1 << i)) != 0) sb.append("x");
+                if (i < 6) sb.append(" ");
+            }
+            if (Net.clientPainkillerTicks > 0) sb.append(" PK").append(Net.clientPainkillerTicks / 20).append("s");
+            if (anyDamage || Net.clientBleedMask != 0 || Net.clientFractureMask != 0) {
+                String text = sb.toString();
+                int color = Net.clientBleedMask != 0 ? 0xFF7777 : 0xFFCC88;
+                g.drawString(mc.font, text, w - mc.font.width(text) - 8, y, color, true);
+            }
+        }
     }
     // --- TaCZ gun HUD suppression (config: hideTaczGunHud) ---
     // TaCZ's overlay shows the exact remaining count at all times, which
@@ -166,12 +203,16 @@ public final class Client {
     @SubscribeEvent public static void onLogout(net.minecraftforge.client.event.ClientPlayerNetworkEvent.LoggingOut e) {
         reloadKeyWasDown = false; magReloadUntilTick = -1;
         AmmoTypes.restoreLocal(); // server-synced definitions must not leak into singleplayer
+        Net.clientWeightKg = -1; Net.clientBodyHp = null; Net.clientBleedMask = 0; Net.clientFractureMask = 0;
     }
     @SubscribeEvent public static void clientTick(TickEvent.ClientTickEvent e) {
         if (e.phase != TickEvent.Phase.END) return;
         suppressArcanaSwitchUi(Minecraft.getInstance());
         while (CLEAR_JAM.consumeClick()) Net.CHANNEL.sendToServer(new Net.ClearJam());
         while (MAG_CHECK.consumeClick()) Net.CHANNEL.sendToServer(new Net.MagCheck());
+        boolean shift = Minecraft.getInstance().player != null && Minecraft.getInstance().player.isShiftKeyDown();
+        while (OPEN_RIG.consumeClick()) Net.CHANNEL.sendToServer(new Net.EquipAction(shift ? 2 : 0));
+        while (OPEN_BACKPACK.consumeClick()) Net.CHANNEL.sendToServer(new Net.EquipAction(shift ? 3 : 1));
         // Magazine-only reload: TaCZ refuses to start a reload (no animation, no
         // packet) when the player carries no loose ammo, because canReload only
         // looks for loose ammo / ammo boxes. Detect the reload key edge here,
@@ -195,7 +236,11 @@ public final class Client {
         boolean hasLoose = false, hasMag = false;
         java.util.List<ItemStack> scan = new java.util.ArrayList<>(player.getInventory().items);
         scan.add(player.getOffhandItem()); // server searches offhand too: client detection must match
-        for (ItemStack s : scan) {
+        java.util.List<ItemStack> scanAll = new java.util.ArrayList<>(scan);
+        for (ItemStack s : scan)
+            if (s.getItem() instanceof com.nekoyukke.tarkovtacz.item.ContainerItem)
+                for (var pl : GridStore.load(s)) scanAll.add(pl.stack);
+        for (ItemStack s : scanAll) {
             var a = com.tacz.guns.api.item.IAmmo.getIAmmoOrNull(s);
             if (a != null && a.isAmmoOfGun(gun, s)) hasLoose = true;
             if (s.getItem() instanceof com.tacz.guns.api.item.IAmmoBox box && box.isAmmoBoxOfGun(gun, s)) hasLoose = true;
