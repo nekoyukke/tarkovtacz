@@ -20,9 +20,10 @@ public final class FamilyTable {
 
     private static final List<Rule> RULES = new ArrayList<>(List.of(
         // AK platform: caliber decides 7.62x39 vs 5.45 vs 5.56
-        r("ak762", "ak47", "762x39"), r("ak762", "akm", "762x39"), r("ak762", "ak103", "762x39"), r("ak762", "ak104", "762x39"),
+        r("ak762", "ak47", "762x39"), r("ak762", "akm", "762x39"), r("ak762", "akmn", "762x39"), r("ak762", "akms", "762x39"),
+        r("ak762", "ak103", "762x39"), r("ak762", "ak104", "762x39"), r("ak762", "vpo209"), r("ak762", "ak109", "762x39"),
         r("ak762", "rpk", "762x39"), r("ak762", "type81", "762x39"), r("ak762", "galilace762", "762x39"),
-        r("ak545", "ak74", "545"), r("ak545", "ak12", "545"), r("ak545", "ak105", "545"), r("ak545", "rpk16", "545"),
+        r("ak545", "ak74", "545"), r("ak545", "aks74", "545"), r("ak545", "ak12", "545"), r("ak545", "ak105", "545"), r("ak545", "rpk16", "545"),
         r("ak545", "rpk74", "545"), r("ak545", "rpk", "545"),
         r("ak556", "ak101", "556"), r("ak556", "ak102", "556"), r("ak556", "ak108", "556"), r("ak556", "ak109", "556"),
         // generic AK name: caliber alone decides
@@ -31,7 +32,7 @@ public final class FamilyTable {
         r("scarh", "scarh"), r("scarh", "mk17"),
         r("fal", "fal"), r("fal", "sa58"),
         r("g3", "g3"), r("g3", "hk91"), r("g3", "ptr91"),
-        r("svd", "svd"), r("svd", "dragunov"), r("svd", "tigr"),
+        r("svd", "svd"), r("svd", "svds"), r("svd", "dragunov"), r("svd", "tigr"),
         r("vss", "vss"), r("vss", "asval"), r("vss", "val", "9x39"), r("vss", "sr3", "9x39"),
         r("mp5", "mp5"), r("ump", "ump"), r("vector", "vector"), r("vector", "kriss"),
         r("p90", "p90"), r("p90", "ps90"),
@@ -45,6 +46,15 @@ public final class FamilyTable {
         r("stanag", "ar15"), r("stanag", "scarl"), r("stanag", "mk16"),
         r("stanag", "l85"), r("stanag", "sa80"), r("stanag", "f2000"), r("stanag", "type89"), r("stanag", "howa"),
         r("stanag", "galilace556"), r("stanag", "ace556"), r("stanag", "rdb"), r("stanag", "k2", "556"),
+        r("stanag", "adar", "556"), r("stanag", "sdm", "556"),
+        // dedicated magwells of the Tarkov gunpack (eft) and similar packs:
+        // without these, same-caliber pistols/rifles would wrongly share the
+        // generic caliber family (92G vs MP-443, ASh-12 vs RSh-12, ...)
+        r("qsz92", "92g"), r("qsz92", "qsz92"), r("mp443", "mp443"), r("mp443", "grach"),
+        r("fn57", "fn57"), r("fn57", "fiveseven"), r("ucp", "ucp"),
+        r("ash12", "ash12"), r("rsh12", "rsh12"), r("vks", "vks"), r("ak50", "ak50"),
+        r("qbz95", "qbz95", "58x42"), r("qbz95", "qbz97", "58x42"), r("sr2", "sr2m"), r("sr2", "sr2", "9x21"),
+        r("sv99", "sv99"), r("vpo101", "vpo101"),
         // multi-caliber platforms: caliber decides the magwell
         r("stanag", "mdr", "556"), r("stanag", "mdr", "300"), r("sr25", "mdr", "762x51"), r("sr25", "mdr", "308"),
         r("stanag", "mcx", "556"), r("stanag", "mcx", "300"), r("ak762", "mcx", "762x39"),
@@ -99,22 +109,56 @@ public final class FamilyTable {
     }
     public static String genericFamily(String ammoId) {
         if (ammoId == null || ammoId.isBlank()) return "generic_unknown";
-        return "generic_" + ammoId.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "_");
+        // by parsed caliber, not raw AmmoId: named-ammo packs (eft:556x45_m855)
+        // and caliber packs (tacz:556x45) share the same generic family
+        return "generic_" + AmmoTypes.canonicalCaliber(ammoId);
     }
-    /** Magazine fits gun iff family matches and (empty or loaded caliber matches gun caliber). */
+    /** Magazine fits gun iff family matches and (empty or loaded caliber matches
+     *  gun caliber). Caliber comparison is by parsed caliber, so a magazine
+     *  packed with eft:556x45_m855 fits a gun whose base ammo is
+     *  eft:556x45_warmage. Legacy generic families (generic_eft_556x45_warmage
+     *  from pre-v1.3.0 saves) fit any gun of the same caliber. */
     public static boolean fits(String magFamily, String magAmmoId, boolean magEmpty, String gunFamily, String gunAmmoId) {
-        if (magFamily == null || gunFamily == null || !magFamily.equals(gunFamily)) return false;
-        return magEmpty || (magAmmoId != null && magAmmoId.equals(gunAmmoId));
+        if (magFamily == null || gunFamily == null) return false;
+        String gunCal = AmmoTypes.canonicalCaliber(gunAmmoId);
+        if (!magFamily.equals(gunFamily)) {
+            boolean legacyGeneric = magFamily.startsWith("generic_")
+                && magAmmoId != null && AmmoTypes.canonicalCaliber(magAmmoId).equals(gunCal)
+                && (gunFamily.startsWith("generic_") || familyCaliber(gunFamily) == null
+                    || familyCaliber(gunFamily).equals(gunCal));
+            if (!legacyGeneric) return false;
+        }
+        return magEmpty || (magAmmoId != null && AmmoTypes.canonicalCaliber(magAmmoId).equals(gunCal));
+    }
+    /** Caliber a dedicated family is built for, or null if multi/unknown. */
+    public static String familyCaliber(String family) {
+        if (family == null) return null;
+        if (family.startsWith("generic_")) return family.substring("generic_".length());
+        return switch (family) {
+            case "ak762" -> "762x39"; case "ak545" -> "545x39"; case "ak556", "stanag", "g36", "aug", "famas", "tavor" -> "556x45";
+            case "sr25", "scarh", "fal", "g3", "vpo101" -> "762x51";
+            case "svd" -> "762x54"; case "vss" -> "9x39";
+            case "mp5", "mp9", "pp2000", "glock", "qsz92", "mp443" -> "9x19";
+            case "ump", "m1911", "usp" -> "45acp";
+            case "vector" -> null; // .45 and 9mm variants share the family name
+            case "p90", "fn57" -> "57x28"; case "mp7", "ucp" -> "46x30";
+            case "deagle" -> "50ae"; case "ash12", "rsh12", "vks" -> "127x55";
+            case "ak50" -> "50bmg"; case "qbz95" -> "58x42"; case "sr2" -> "9x21";
+            case "sv99" -> "22lr";
+            default -> null;
+        };
     }
     /** Default capacity cap per family (config can override). */
     public static int defaultCap(String family) {
         if (family == null) return 30;
         if (family.startsWith("generic_")) return 30; // unknown magwell: no 100rd pistol drums
         return switch (family) {
-            case "glock", "m1911", "usp", "deagle" -> 33;
+            case "glock", "m1911", "usp", "deagle", "qsz92", "mp443", "fn57", "ucp" -> 33;
             case "p90" -> 50;
-            case "mp5", "ump", "vector", "mp7", "mp9", "pp2000" -> 50;
-            case "svd", "sr25", "scarh", "fal", "g3" -> 30;
+            case "mp5", "ump", "vector", "mp7", "mp9", "pp2000", "sr2" -> 50;
+            case "svd", "sr25", "scarh", "fal", "g3", "ash12", "vpo101", "sv99", "vss" -> 30;
+            case "vks", "ak50", "rsh12" -> 20;
+            case "qbz95" -> 75;
             case "stanag", "ak762", "ak545", "ak556", "g36", "aug", "famas", "tavor" -> 100; // rifle families: drum allowed
             default -> 30; // unknown/custom family: no 100rd drums by accident
         };

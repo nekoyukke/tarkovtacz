@@ -1,0 +1,35 @@
+{
+ "materials": [
+  {
+   "item": {
+    "tag": "forge:ingots/copper"
+   },
+   "count": 28
+  },
+  {
+   "item": {
+    "item": "minecraft:coal"
+   },
+   "count": 15
+  },
+  {
+   "item": {
+    "tag": "forge:ingots/iron"
+   },
+   "count": 8
+  },
+  {
+   "item": {
+    "tag": "forge:gunpowder"
+   },
+   "count": 6
+  }
+ ],
+ "result": {
+  "type": "ammo",
+  "group": "tacz:ammo",
+  "id": "eft:545x39_7n39",
+  "count": 30
+ },
+ "type": "tacz:gun_smith_table_crafting"
+}

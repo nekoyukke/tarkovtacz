@@ -21,7 +21,7 @@
  ],
  "result": {
   "type": "custom",
-  "group": "ifp_rifle_cartridges",
+  "group": "tacz:ammo",
   "item": {
    "item": "tarkovtacz:cleaning_kit",
    "count": 2,

@@ -27,8 +27,14 @@ public class AmmoConvertRecipe extends ShapelessRecipe {
         for (int i = 0; i < inv.getContainerSize(); i++) {
             ItemStack s = inv.getItem(i);
             IAmmo a = IAmmo.getIAmmoOrNull(s);
-            if (a != null && !GunState.isExplosiveCaliber(String.valueOf(a.getAmmoId(s)))
-                    && AmmoTypes.representativeOrNull(String.valueOf(a.getAmmoId(s)), type) != null) return true;
+            if (a != null && !GunState.isExplosiveCaliber(String.valueOf(a.getAmmoId(s)))) {
+                var v = AmmoTypes.representativeOrNull(String.valueOf(a.getAmmoId(s)), type);
+                if (v == null) continue;
+                String sibling = AmmoTypes.siblingAmmoId(String.valueOf(a.getAmmoId(s)), v.id());
+                if (sibling == null || sibling.equals(String.valueOf(a.getAmmoId(s)))
+                        || com.tacz.guns.api.TimelessAPI.getCommonAmmoIndex(
+                               new ResourceLocation(sibling)).isPresent()) return true;
+            }
         }
         return false;
     }
@@ -39,8 +45,7 @@ public class AmmoConvertRecipe extends ShapelessRecipe {
                 String caliber = String.valueOf(IAmmo.getIAmmoOrNull(s).getAmmoId(s));
                 var v = AmmoTypes.representativeOrNull(caliber, type);
                 if (v == null) return ItemStack.EMPTY;
-                ItemStack out = s.copy(); out.setCount(1);
-                GunState.setAmmoDef(out, v);
+                ItemStack out = com.nekoyukke.tarkovtacz.TarkovTacz.makeAmmoDef(caliber, v, 1);
                 return out;
             }
         }

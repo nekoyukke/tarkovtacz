@@ -255,11 +255,11 @@ class LogicTest {
         loadDefaults();
         // 5.56 has no subsonic, 9x19 has no tracer: conversion must fail, not become HP/RIP
         assertNull(AmmoTypes.representativeOrNull("tacz:556x45", AmmoType.SUBSONIC));
-        assertNull(AmmoTypes.representativeOrNull("tacz:9mm", AmmoType.TRACER));
+        assertNull(AmmoTypes.representativeOrNull("tacz:338", AmmoType.SUBSONIC));
         assertEquals("m855a1", AmmoTypes.representativeOrNull("tacz:556x45", AmmoType.AP).id());
         // safe fallback for display/migration is FMJ representative, never list head (Warmageddon)
         assertEquals("m855", AmmoTypes.representative("tacz:556x45", AmmoType.SUBSONIC).id());
-        assertEquals("pst", AmmoTypes.representative("tacz:9mm", AmmoType.TRACER).id());
+        assertEquals("gt", AmmoTypes.representative("tacz:9mm", AmmoType.TRACER).id());
     }
     @Test void ammoTypeDefinitionLimits() {
         loadDefaults();
@@ -423,9 +423,9 @@ class LogicTest {
         assertEquals("glock", MagCraftRecipe.familyForCaliber("tacz:9mm", 2));
         assertEquals("m1911", MagCraftRecipe.familyForCaliber("tacz:45acp"));
         assertEquals("ump", MagCraftRecipe.familyForCaliber("tacz:45acp", 2));
-        // unknown caliber: same generic family the gun-side estimator assigns
-        assertEquals(FamilyTable.estimate("weirdgun", "pack:58x42").family(),
-                     MagCraftRecipe.familyForCaliber("pack:58x42"));
+        // 58x42 frame makes the QBZ-95 magazine (v1.3.0); unknown caliber:
+        // same generic family the gun-side estimator assigns
+        assertEquals("qbz95", MagCraftRecipe.familyForCaliber("pack:58x42"));
         assertEquals(FamilyTable.estimate("weirdgun", "tacz:338").family(),
                      MagCraftRecipe.familyForCaliber("tacz:338"));
     }
@@ -441,6 +441,297 @@ class LogicTest {
         assertTrue(written.contains("\"calibers\""));
         assertTrue(written.contains("\"m855\""));
         assertEquals("M855", AmmoTypes.resolve("tacz:556x45", "m855", AmmoType.FMJ).name());
+        loadDefaults();
+    }
+
+    // ---------- v1.3.0: Tarkov gunpack (eft) compatibility ----------
+    // Real gunpack data (v1.6): gun path, base AmmoId, expected family, internal feed.
+    private static final String[][] EFT_GUNS = {
+        {"92g", "eft:9x19_pso", "qsz92", "false", "pistol"},
+        {"adar", "eft:556x45_warmage", "stanag", "false", "rifle"},
+        {"ak101", "eft:556x45_warmage", "ak556", "false", "rifle"},
+        {"ak102", "eft:556x45_warmage", "ak556", "false", "rifle"},
+        {"ak103", "eft:762x39_hp", "ak762", "false", "rifle"},
+        {"ak104", "eft:762x39_hp", "ak762", "false", "rifle"},
+        {"ak105", "eft:545x39_hp", "ak545", "false", "rifle"},
+        {"ak107", "eft:545x39_hp", "ak545", "false", "rifle"},
+        {"ak50", "eft:127x99_hp", "ak50", "false", "sniper"},
+        {"ak74m", "eft:545x39_hp", "ak545", "false", "rifle"},
+        {"ak74n", "eft:545x39_hp", "ak545", "false", "rifle"},
+        {"akmn", "eft:762x39_hp", "ak762", "false", "rifle"},
+        {"aks74um", "eft:545x39_hp", "ak545", "false", "rifle"},
+        {"aks74un", "eft:545x39_hp", "ak545", "false", "rifle"},
+        {"ash12", "eft:127x55_ps12a", "ash12", "false", "rifle"},
+        {"asval", "eft:9x39_fmj", "vss", "false", "rifle"},
+        {"asval_mod4", "eft:9x39_fmj", "vss", "false", "rifle"},
+        {"deagle_l6", "eft:50ae_jhp", "deagle", "false", "pistol"},
+        {"fn57", "eft:57x28_r37f", "fn57", "false", "pistol"},
+        {"fn_p90", "eft:57x28_r37f", "p90", "false", "smg"},
+        {"g36c", "eft:556x45_warmage", "g36", "false", "rifle"},
+        {"g36k", "eft:556x45_warmage", "g36", "false", "rifle"},
+        {"gl40", "eft:eft_m382", "generic_40x46", "true", "rpg"},
+        {"m4", "eft:556x45_warmage", "stanag", "false", "rifle"},
+        {"m4sopmod2", "eft:556x45_warmage", "stanag", "false", "rifle"},
+        {"m9130", "eft:762x54r_hpbt", "generic_762x54", "true", "rifle"},
+        {"m9130s", "eft:762x54r_hpbt", "generic_762x54", "true", "sniper"},
+        {"mp133", "eft:12g_7", "generic_12ga", "true", "shotgun"},
+        {"mp153", "eft:12g_7", "generic_12ga", "true", "shotgun"},
+        {"mp443", "eft:9x19_pso", "mp443", "false", "pistol"},
+        {"mp5", "eft:9x19_pso", "mp5", "false", "smg"},
+        {"mp7a1", "eft:46x30_asx", "mp7", "false", "smg"},
+        {"mp7a2", "eft:46x30_asx", "mp7", "false", "smg"},
+        {"mp9n", "eft:9x19_pso", "mp9", "false", "smg"},
+        {"qbz95", "eft:58x42_dbp87", "qbz95", "false", "rifle"},
+        {"rsh12", "eft:127x55_ps12a", "rsh12", "true", "pistol"},
+        {"sdm_qbz95_223", "eft:556x45_warmage", "stanag", "false", "rifle"},
+        {"sr2m", "eft:9x21_sp12", "sr2", "false", "smg"},
+        {"sr3m", "eft:9x39_fmj", "vss", "false", "rifle"},
+        {"sr3m_n", "eft:9x39_fmj", "vss", "false", "rifle"},
+        {"sv99", "eft:22lr", "sv99", "false", "sniper"},
+        {"svds", "eft:762x54r_hpbt", "svd", "false", "sniper"},
+        {"toz106", "eft:2070_75", "generic_20ga", "true", "shotgun"},
+        {"ucp", "eft:46x30_asx", "ucp", "false", "pistol"},
+        {"ump", "eft:45acp_fmj", "ump", "false", "smg"},
+        {"vector", "eft:45acp_fmj", "vector", "false", "smg"},
+        {"vector9mm", "eft:9x19_pso", "vector", "false", "smg"},
+        {"vks", "eft:127x54_sts130pt", "vks", "false", "sniper"},
+        {"vpo101", "eft:762x51_un", "vpo101", "false", "rifle"},
+        {"vpo209", "eft:366_tkm_fmj", "ak762", "false", "rifle"},
+        {"vss", "eft:9x39_fmj", "vss", "false", "sniper"},
+    };
+    @Test void eftGunFamiliesAndFeed() {
+        assertEquals(51, EFT_GUNS.length);
+        for (String[] g : EFT_GUNS) {
+            assertEquals(g[2], FamilyTable.estimate(g[0], g[1]).family(), g[0]);
+            assertEquals(Boolean.parseBoolean(g[3]), Profile.builtinInternal(g[0]), g[0] + " internal");
+        }
+        // sharing that must work / must not work
+        assertEquals(FamilyTable.estimate("m4", "eft:556x45_warmage").family(),
+                     FamilyTable.estimate("adar", "eft:556x45_warmage").family());
+        assertNotEquals(FamilyTable.estimate("92g", "eft:9x19_pso").family(),
+                        FamilyTable.estimate("mp443", "eft:9x19_pso").family());
+        assertNotEquals(FamilyTable.estimate("ash12", "eft:127x55_ps12a").family(),
+                        FamilyTable.estimate("rsh12", "eft:127x55_ps12a").family());
+        assertTrue(Profile.builtinExplosive("gl40", "rpg", "eft:eft_m382"));
+        assertFalse(Profile.builtinExplosive("m4", "rifle", "eft:556x45_warmage"));
+    }
+    // Real gunpack data: AmmoId, expected caliber key, expected definition id.
+    private static final String[][] EFT_AMMO = {
+        {"eft:127x54_sts130pt", "127x55", "sts130pt"},
+        {"eft:127x54_sts130pt2", "127x55", "sts130pt2"},
+        {"eft:127x54_sts130vps", "127x55", "sts130vps"},
+        {"eft:127x55_ps12", "127x55", "ps12"},
+        {"eft:127x55_ps12a", "127x55", "ps12a"},
+        {"eft:127x55_ps12b", "127x55", "ps12b"},
+        {"eft:127x99_hp", "50bmg", "hp"},
+        {"eft:127x99_m21", "50bmg", "m21"},
+        {"eft:127x99_m33", "50bmg", "m33"},
+        {"eft:127x99_m903", "50bmg", "m903"},
+        {"eft:12g_50bmg", "12ga", "50bmg"},
+        {"eft:12g_65", "12ga", "65"},
+        {"eft:12g_7", "12ga", "buckshot"},
+        {"eft:12g_ap20", "12ga", "ap20"},
+        {"eft:12g_flechette", "12ga", "flechette"},
+        {"eft:12g_piranha", "12ga", "piranha"},
+        {"eft:12g_poleva3", "12ga", "poleva3"},
+        {"eft:12g_rip", "12ga", "rip"},
+        {"eft:2070_6u", "20ga", "6u"},
+        {"eft:2070_75", "20ga", "75"},
+        {"eft:2070_flechette", "20ga", "flechette"},
+        {"eft:2070_tss", "20ga", "tss"},
+        {"eft:22lr", "22lr", "fmj"},
+        {"eft:366_ap", "366tkm", "ap"},
+        {"eft:366_tkm_eko", "366tkm", "eko"},
+        {"eft:366_tkm_fmj", "366tkm", "fmj"},
+        {"eft:366_tkm_shotshell", "366tkm", "shotshell"},
+        {"eft:45acp_ap", "45acp", "ap"},
+        {"eft:45acp_fmj", "45acp", "fmj"},
+        {"eft:45acp_rip", "45acp", "rip"},
+        {"eft:46x30_apsx", "46x30", "ap_sx"},
+        {"eft:46x30_asx", "46x30", "action_sx"},
+        {"eft:46x30_fmjsx", "46x30", "fmj"},
+        {"eft:46x30_jspsx", "46x30", "jspsx"},
+        {"eft:50ae_cs", "50ae", "cs"},
+        {"eft:50ae_fmj", "50ae", "fmj"},
+        {"eft:50ae_jhp", "50ae", "hp"},
+        {"eft:545x39_7n39", "545x39", "7n39"},
+        {"eft:545x39_7n40", "545x39", "7n40"},
+        {"eft:545x39_bp", "545x39", "bp"},
+        {"eft:545x39_bs", "545x39", "bs"},
+        {"eft:545x39_bt", "545x39", "bt"},
+        {"eft:545x39_fmj", "545x39", "fmj"},
+        {"eft:545x39_hp", "545x39", "hp"},
+        {"eft:545x39_pp", "545x39", "pp"},
+        {"eft:545x39_prs", "545x39", "prs"},
+        {"eft:545x39_ps", "545x39", "ps"},
+        {"eft:545x39_sp", "545x39", "sp"},
+        {"eft:545x39_t", "545x39", "t"},
+        {"eft:545x39_us", "545x39", "us"},
+        {"eft:556x45_fmj", "556x45", "fmj"},
+        {"eft:556x45_hp", "556x45", "hp"},
+        {"eft:556x45_m855", "556x45", "m855"},
+        {"eft:556x45_m855a1", "556x45", "m855a1"},
+        {"eft:556x45_m856", "556x45", "m856"},
+        {"eft:556x45_m856a1", "556x45", "m856a1"},
+        {"eft:556x45_m995", "556x45", "m995"},
+        {"eft:556x45_mk255", "556x45", "mk255"},
+        {"eft:556x45_sost", "556x45", "sost"},
+        {"eft:556x45_ssaap", "556x45", "ssaap"},
+        {"eft:556x45_warmage", "556x45", "warmageddon"},
+        {"eft:57x28_r37f", "57x28", "r37f"},
+        {"eft:57x28_ss190", "57x28", "ss190"},
+        {"eft:58x42_dbp10", "58x42", "dbp10"},
+        {"eft:58x42_dbp191", "58x42", "dbp191"},
+        {"eft:58x42_dbp87", "58x42", "dbp87"},
+        {"eft:58x42_dvc12", "58x42", "dvc12"},
+        {"eft:58x42_rrlp", "58x42", "rrlp"},
+        {"eft:762x39_bp", "762x39", "bp"},
+        {"eft:762x39_fmj", "762x39", "fmj"},
+        {"eft:762x39_hp", "762x39", "hp"},
+        {"eft:762x39_maiap", "762x39", "maiap"},
+        {"eft:762x39_pp", "762x39", "pp"},
+        {"eft:762x39_ps", "762x39", "ps"},
+        {"eft:762x39_sp", "762x39", "sp"},
+        {"eft:762x39_t45m", "762x39", "t45m1"},
+        {"eft:762x39_us", "762x39", "us"},
+        {"eft:762x51_fmj", "762x51", "fmj"},
+        {"eft:762x51_m61", "762x51", "m61"},
+        {"eft:762x51_m62", "762x51", "m62"},
+        {"eft:762x51_m80", "762x51", "m80"},
+        {"eft:762x51_m80a1", "762x51", "m80a1"},
+        {"eft:762x51_m993", "762x51", "m993"},
+        {"eft:762x51_sp", "762x51", "sp"},
+        {"eft:762x51_un", "762x51", "ultra_nosler"},
+        {"eft:762x54r_7bt1", "762x54", "7bt1"},
+        {"eft:762x54r_7n1", "762x54", "7n1"},
+        {"eft:762x54r_7n37", "762x54", "7n37"},
+        {"eft:762x54r_fmj", "762x54", "fmj"},
+        {"eft:762x54r_hpbt", "762x54", "hpbt"},
+        {"eft:762x54r_lps", "762x54", "lps"},
+        {"eft:762x54r_snb", "762x54", "snb"},
+        {"eft:762x54r_spbt", "762x54", "spbt"},
+        {"eft:762x54r_t46m", "762x54", "t46m"},
+        {"eft:9x19_7n31", "9x19", "7n31"},
+        {"eft:9x19_ap63", "9x19", "ap63"},
+        {"eft:9x19_cci", "9x19", "cci"},
+        {"eft:9x19_gt", "9x19", "gt"},
+        {"eft:9x19_m882", "9x19", "m882"},
+        {"eft:9x19_pso", "9x19", "pso"},
+        {"eft:9x19_pst", "9x19", "pst"},
+        {"eft:9x19_qm", "9x19", "quakemaker"},
+        {"eft:9x19_rip", "9x19", "rip"},
+        {"eft:9x21_7n42", "9x21", "7n42"},
+        {"eft:9x21_7u4", "9x21", "7u4"},
+        {"eft:9x21_sp10", "9x21", "sp10"},
+        {"eft:9x21_sp11", "9x21", "sp11"},
+        {"eft:9x21_sp12", "9x21", "sp12"},
+        {"eft:9x21_sp13", "9x21", "sp13"},
+        {"eft:9x39_bp", "9x39", "bp"},
+        {"eft:9x39_fmj", "9x39", "fmj"},
+        {"eft:9x39_pab9", "9x39", "pab9"},
+        {"eft:9x39_sp5", "9x39", "sp5"},
+        {"eft:9x39_sp6", "9x39", "sp6"},
+        {"eft:9x39_spp", "9x39", "spp"},
+        {"eft:eft_m382", "40x46", "m382"},
+        {"eft:eft_m406", "40x46", "m406"},
+        {"eft:eft_m433", "40x46", "m433"},
+        {"eft:eft_m576", "40x46", "m576"},
+    };
+    @Test void eftAmmoParsingAndDefinitions() {
+        loadDefaults();
+        assertEquals(119, EFT_AMMO.length);
+        for (String[] a : EFT_AMMO) {
+            assertEquals(a[1], AmmoTypes.canonicalCaliber(a[0]), a[0]);
+            assertTrue(AmmoTypes.hasTable(a[0]), a[0] + " has definition table");
+            assertEquals(a[2], AmmoTypes.resolve(a[0], null, AmmoType.FMJ).id(), a[0]);
+        }
+        // penetration ordering survives parsing (M995 > M855A1 > M855 > Warmageddon)
+        double warm = AmmoTypes.resolve("eft:556x45_warmage", null, AmmoType.HP).penetration();
+        double m855 = AmmoTypes.resolve("eft:556x45_m855", null, AmmoType.FMJ).penetration();
+        double m995 = AmmoTypes.resolve("eft:556x45_m995", null, AmmoType.AP).penetration();
+        assertTrue(warm < m855 && m855 < m995);
+        assertTrue(AmmoTypes.resolve("eft:556x45_m856", null, AmmoType.TRACER).tracer());
+        assertTrue(AmmoTypes.resolve("eft:545x39_us", null, AmmoType.SUBSONIC).subsonic());
+    }
+    @Test void namedAmmoMagazineFitsAndSiblings() {
+        // M855-packed STANAG fits an M4 whose base ammo is Warmageddon
+        assertTrue(FamilyTable.fits("stanag", "eft:556x45_m855", false, "stanag", "eft:556x45_warmage"));
+        assertTrue(FamilyTable.fits("stanag", "tacz:556x45", false, "stanag", "eft:556x45_warmage"));
+        assertFalse(FamilyTable.fits("stanag", "eft:762x39_ps", false, "stanag", "eft:556x45_warmage"));
+        // legacy generic family from pre-v1.3.0 saves still fits same caliber
+        assertTrue(FamilyTable.fits("generic_eft_556x45_warmage", "eft:556x45_m855", false,
+                                    "stanag", "eft:556x45_warmage"));
+        assertEquals("eft:556x45_m995", AmmoTypes.siblingAmmoId("eft:556x45_m855", "m995"));
+        assertEquals("eft:556x45_warmage", AmmoTypes.siblingAmmoId("eft:556x45_m855", "warmageddon"));
+        assertEquals("eft:46x30_fmjsx", AmmoTypes.siblingAmmoId("eft:46x30_asx", "fmj"));
+        assertEquals("eft:12g_7", AmmoTypes.siblingAmmoId("eft:12g_ap20", "buckshot"));
+        assertNull(AmmoTypes.siblingAmmoId("tacz:556x45", "m995"));
+        // frame conversion from named ammo
+        assertEquals("stanag", MagCraftRecipe.familyForCaliber("eft:556x45_warmage"));
+        assertEquals("ash12", MagCraftRecipe.familyForCaliber("eft:127x55_ps12a"));
+        assertEquals("ak762", MagCraftRecipe.familyForCaliber("eft:366_tkm_fmj"));
+        assertEquals("sr2", MagCraftRecipe.familyForCaliber("eft:9x21_sp12"));
+        assertEquals("qbz95", MagCraftRecipe.familyForCaliber("eft:58x42_dbp87"));
+        assertEquals("sv99", MagCraftRecipe.familyForCaliber("eft:22lr"));
+    }
+    @Test void explosiveNamedAmmo() {
+        assertTrue(GunState.isExplosiveCaliber("eft:eft_m382"));
+        assertTrue(GunState.isExplosiveCaliber("eft:eft_m433"));
+        assertTrue(GunState.isExplosiveCaliber("pack:40x46_he"));
+        assertFalse(GunState.isExplosiveCaliber("eft:127x55_ps12b"));
+    }
+    @Test void namedAmmoDamageNotDoubleCounted() {
+        loadDefaults();
+        var m995 = AmmoTypes.resolve("eft:556x45_m995", null, AmmoType.AP);
+        double pen = AmmoTypes.penFactor(m995.penetration(), 50, 8, 0.05);
+        // named: penetration curve only, distance does not change it
+        assertEquals(pen, AmmoTypes.damageMultiplier(true, m995, 1.0, pen, 0, 1.0), 1e-9);
+        assertEquals(pen, AmmoTypes.damageMultiplier(true, m995, 1.0, pen, 200, 1.0), 1e-9);
+        // caliber-only: damage multiplier and velocity falloff apply
+        assertTrue(AmmoTypes.damageMultiplier(false, m995, 1.0, pen, 200, 1.0)
+                 < AmmoTypes.damageMultiplier(false, m995, 1.0, pen, 0, 1.0));
+    }
+    @Test void arcanaCurrentAmmoScan() {
+        var tag = new net.minecraft.nbt.CompoundTag();
+        tag.putString("GunId", "eft:m4");
+        // never switched: no candidate -> base ammo
+        assertEquals("eft:556x45_warmage", ArcanaCompat.currentAmmoId(tag, "eft:556x45_warmage"));
+        var extra = new net.minecraft.nbt.CompoundTag();
+        extra.putString("selected", "eft:556x45_m855");
+        tag.put("arcana", extra);
+        assertEquals("eft:556x45_m855", ArcanaCompat.currentAmmoId(tag, "eft:556x45_warmage"));
+        // our own queue must not be mistaken for the selection
+        var ours = new net.minecraft.nbt.CompoundTag();
+        ours.putString("arcanaAmmoId", "eft:556x45_m995");
+        tag.put("tarkovtacz", ours);
+        assertEquals("eft:556x45_m855", ArcanaCompat.currentAmmoId(tag, "eft:556x45_warmage"));
+        // write replaces the unique entry
+        assertTrue(ArcanaCompat.writeCurrentAmmoId(tag, "eft:556x45_m855", "eft:556x45_m995"));
+        assertEquals("eft:556x45_m995", ArcanaCompat.currentAmmoId(tag, "eft:556x45_warmage"));
+        // ambiguous candidates -> null, no guessing, no write
+        extra.putString("other", "eft:556x45_m856");
+        assertNull(ArcanaCompat.currentAmmoId(tag, "eft:556x45_warmage"));
+        // write by exact old value stays unambiguous; Events never writes when current is null
+        assertTrue(ArcanaCompat.writeCurrentAmmoId(tag, "eft:556x45_m995", "eft:556x45_m855"));
+    }
+    @Test void oldConfigMergesNewDefaults() throws Exception {
+        var dir = java.nio.file.Files.createTempDirectory("tarkovtacz-merge");
+        var file = dir.resolve("ammo_types.json");
+        // v1.2.0-era config: version 2, one caliber, user-edited penetration
+        java.nio.file.Files.writeString(file,
+            "{\"version\":2,\"calibers\":{\"556x45\":{\"label\":\"5.56\",\"types\":["
+            + "{\"id\":\"m855\",\"name\":\"M855\",\"penetration\":99,\"damage\":1,\"type\":\"fmj\",\"representative\":true}]}}}");
+        assertNull(AmmoTypes.loadFromFile(file));
+        assertEquals(99, AmmoTypes.resolve("eft:556x45_m855", null, AmmoType.FMJ).penetration()); // user edit kept
+        assertTrue(AmmoTypes.hasTable("eft:127x55_ps12")); // new caliber merged in
+        assertEquals("m995", AmmoTypes.resolve("eft:556x45_m995", null, AmmoType.AP).id());
+        String written = java.nio.file.Files.readString(file);
+        assertTrue(written.contains("\"version\": 3"));
+        // after the merge, deleting a type sticks (no re-merge at version 3)
+        String trimmed = written.replaceAll("(?s)\\{[^}]*\"id\": \"m995\".*?\\},", "");
+        java.nio.file.Files.writeString(file, trimmed);
+        assertNull(AmmoTypes.loadFromFile(file));
+        assertNotEquals("m995", AmmoTypes.resolve("eft:556x45_m995", null, AmmoType.AP).id());
         loadDefaults();
     }
 }

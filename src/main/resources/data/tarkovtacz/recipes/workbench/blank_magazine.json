@@ -9,7 +9,7 @@
  ],
  "result": {
   "type": "custom",
-  "group": "ifp_rifle_cartridges",
+  "group": "tacz:ammo",
   "item": {
    "item": "tarkovtacz:blank_magazine",
    "count": 2,

@@ -1,0 +1,47 @@
+{
+ "materials": [
+  {
+   "item": {
+    "tag": "forge:ingots/copper"
+   },
+   "count": 13
+  },
+  {
+   "item": {
+    "tag": "forge:gunpowder"
+   },
+   "count": 3
+  },
+  {
+   "item": {
+    "tag": "forge:nuggets/iron"
+   },
+   "count": 10
+  },
+  {
+   "item": {
+    "tag": "forge:ingots/iron"
+   },
+   "count": 3
+  },
+  {
+   "item": {
+    "tag": "forge:gems/lapis"
+   },
+   "count": 2
+  }
+ ],
+ "result": {
+  "type": "ammo",
+  "group": "ifp_rifle_cartridges",
+  "id": "tacz:545x39",
+  "count": 14,
+  "nbt": {
+   "tarkovtacz": {
+    "ammoType": "ap",
+    "ammoTypeId": "7n39"
+   }
+  }
+ },
+ "type": "tacz:gun_smith_table_crafting"
+}

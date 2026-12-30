@@ -1,0 +1,35 @@
+{
+ "materials": [
+  {
+   "item": {
+    "tag": "forge:ingots/copper"
+   },
+   "count": 30
+  },
+  {
+   "item": {
+    "tag": "forge:ingots/iron"
+   },
+   "count": 3
+  },
+  {
+   "item": {
+    "tag": "forge:gems/lapis"
+   },
+   "count": 5
+  },
+  {
+   "item": {
+    "tag": "forge:gunpowder"
+   },
+   "count": 5
+  }
+ ],
+ "result": {
+  "type": "ammo",
+  "group": "tacz:ammo",
+  "id": "eft:45acp_ap",
+  "count": 20
+ },
+ "type": "tacz:gun_smith_table_crafting"
+}

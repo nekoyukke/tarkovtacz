@@ -1,0 +1,32 @@
+{
+ "materials": [
+  {
+   "item": {
+    "tag": "forge:ingots/iron"
+   },
+   "count": 2
+  },
+  {
+   "item": {
+    "tag": "forge:ingots/copper"
+   },
+   "count": 1
+  },
+  {
+   "item": {
+    "item": "minecraft:gold_ingot"
+   },
+   "count": 1
+  }
+ ],
+ "result": {
+  "type": "custom",
+  "group": "tacz:ammo",
+  "item": {
+   "item": "tarkovtacz:magazine",
+   "count": 1,
+   "nbt": "{tarkovtacz:{family:\"m1911\",capacity:7,condition:100.0,checked:1b}}"
+  }
+ },
+ "type": "tacz:gun_smith_table_crafting"
+}

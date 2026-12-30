@@ -55,16 +55,27 @@ public final class SimpleItems {
                 return InteractionResultHolder.fail(kit);
             }
             if (!level.isClientSide) {
-                if (GunState.ammoDefOf(other, String.valueOf(iAmmo.getAmmoId(other))).id().equals(v.id()))
+                String ammoId = String.valueOf(iAmmo.getAmmoId(other));
+                if (GunState.ammoDefOf(other, ammoId).id().equals(v.id()))
                     return InteractionResultHolder.pass(kit); // already this type: do not consume
+                // Named-ammo packs: conversion means changing the AmmoId to the
+                // sibling named type; if that ammo does not exist, fail cleanly.
+                String sibling = AmmoTypes.siblingAmmoId(ammoId, v.id());
+                if (sibling != null && !sibling.equals(ammoId)
+                        && com.tacz.guns.api.TimelessAPI.getCommonAmmoIndex(
+                               new net.minecraft.resources.ResourceLocation(sibling)).isEmpty()) {
+                    player.displayClientMessage(Component.translatable("msg.tarkovtacz.no_such_type", type.id), true);
+                    return InteractionResultHolder.fail(kit);
+                }
                 int limit = AmmoTypes.kitConvertLimit(v);
                 int converted = Math.min(other.getCount(), limit);
                 if (converted < other.getCount()) {
-                    ItemStack done = other.copy();
-                    done.setCount(converted);
-                    GunState.setAmmoDef(done, v);
+                    ItemStack done = TarkovTacz.makeAmmoDef(ammoId, v, converted);
                     other.shrink(converted);
                     TarkovTacz.giveOrDrop(player, done);
+                } else if (sibling != null && !sibling.equals(ammoId)) {
+                    iAmmo.setAmmoId(other, new net.minecraft.resources.ResourceLocation(sibling));
+                    GunState.setAmmoDef(other, v);
                 } else {
                     GunState.setAmmoDef(other, v);
                 }

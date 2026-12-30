@@ -1,0 +1,35 @@
+{
+ "materials": [
+  {
+   "item": {
+    "tag": "forge:ingots/copper"
+   },
+   "count": 20
+  },
+  {
+   "item": {
+    "tag": "forge:gunpowder"
+   },
+   "count": 4
+  },
+  {
+   "item": {
+    "tag": "forge:gems/lapis"
+   },
+   "count": 4
+  },
+  {
+   "item": {
+    "tag": "forge:ingots/iron"
+   },
+   "count": 4
+  }
+ ],
+ "result": {
+  "type": "ammo",
+  "group": "tacz:ammo",
+  "id": "eft:762x54r_7n1",
+  "count": 20
+ },
+ "type": "tacz:gun_smith_table_crafting"
+}

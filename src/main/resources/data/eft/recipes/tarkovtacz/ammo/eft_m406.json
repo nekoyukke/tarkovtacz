@@ -1,0 +1,29 @@
+{
+ "materials": [
+  {
+   "item": {
+    "tag": "forge:ingots/iron"
+   },
+   "count": 2
+  },
+  {
+   "item": {
+    "tag": "forge:gunpowder"
+   },
+   "count": 4
+  },
+  {
+   "item": {
+    "tag": "forge:ingots/copper"
+   },
+   "count": 6
+  }
+ ],
+ "result": {
+  "type": "ammo",
+  "group": "tacz:ammo",
+  "id": "eft:eft_m406",
+  "count": 1
+ },
+ "type": "tacz:gun_smith_table_crafting"
+}

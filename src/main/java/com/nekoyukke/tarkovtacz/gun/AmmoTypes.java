@@ -63,18 +63,67 @@ public final class AmmoTypes {
         new Material("forge:ingots/copper", true, 10),
         new Material("forge:gunpowder", true, 2)));
 
-    // ---------- caliber canonicalization ----------
-    /** Normalize a gunpack AmmoId ("tacz:556x45", "pack:5_56x45", "x:9mm") to a table key. */
-    public static String canonicalCaliber(String ammoId) {
-        if (ammoId == null) return "";
+    // ---------- caliber canonicalization / named-ammo parsing ----------
+    /**
+     * A parsed AmmoId. Gunpacks like Tacz from Tarkov give every named type
+     * its own AmmoId (eft:556x45_m855); caliber-only packs use one AmmoId per
+     * caliber (tacz:556x45). parseAmmoId splits both forms into the table
+     * caliber key plus the named type id (null for caliber-only ids), so the
+     * same definitions drive both. prefix is the raw caliber token of the id
+     * ("556x45", "12g", "366_tkm"), used to build sibling named ids.
+     */
+    public record ParsedAmmo(String caliber, String typeId, String prefix) {
+        public boolean named() { return typeId != null && !typeId.isEmpty(); }
+    }
+    // caliber token (as written in AmmoIds) -> table caliber key, longest first
+    private static final String[][] CALIBER_TOKENS = {
+        {"762x54r", "762x54"}, {"127x55", "127x55"}, {"127x54", "127x55"},
+        {"127x99", "50bmg"}, {"556x45", "556x45"}, {"545x39", "545x39"},
+        {"762x39", "762x39"}, {"762x51", "762x51"}, {"762x25", "762x25"},
+        {"300blk", "300blk"}, {"366_tkm", "366tkm"}, {"45acp", "45acp"},
+        {"57x28", "57x28"}, {"46x30", "46x30"}, {"58x42", "58x42"},
+        {"68x51", "68x51"}, {"50bmg", "50bmg"}, {"50ae", "50ae"},
+        {"40x46", "40x46"}, {"9x19", "9x19"}, {"9x21", "9x21"}, {"9x39", "9x39"},
+        {"12g", "12ga"}, {"12ga", "12ga"}, {"2070", "20ga"}, {"20ga", "20ga"},
+        {"366", "366tkm"}, {"22lr", "22lr"},
+    };
+    // gunpack type token -> definition id (only where they differ)
+    private static final Map<String, String> TYPE_ALIASES = Map.ofEntries(
+        Map.entry("warmage", "warmageddon"), Map.entry("t45m", "t45m1"),
+        Map.entry("un", "ultra_nosler"), Map.entry("qm", "quakemaker"),
+        Map.entry("asx", "action_sx"), Map.entry("fmjsx", "fmj"),
+        Map.entry("apsx", "ap_sx"), Map.entry("jhp", "hp"));
+    public static ParsedAmmo parseAmmoId(String ammoId) {
+        if (ammoId == null) return new ParsedAmmo("", null, "");
         String path = ammoId;
         int colon = path.lastIndexOf(':');
         if (colon >= 0) path = path.substring(colon + 1);
+        path = path.toLowerCase(Locale.ROOT);
+        // grenade-launcher rounds in the Tarkov gunpack carry no caliber token
+        if (path.equals("eft_m382") || path.equals("eft_m406")
+                || path.equals("eft_m433") || path.equals("eft_m576"))
+            return new ParsedAmmo("40x46", path.substring(4), "40x46");
+        for (String[] tok : CALIBER_TOKENS) {
+            if (path.equals(tok[0])) return new ParsedAmmo(tok[1], null, tok[0]);
+            if (path.startsWith(tok[0] + "_")) {
+                String type = path.substring(tok[0].length() + 1);
+                if (tok[1].equals("12ga") && type.equals("7")) type = "buckshot";
+                return new ParsedAmmo(tok[1], TYPE_ALIASES.getOrDefault(type, type), tok[0]);
+            }
+        }
+        return new ParsedAmmo(canonicalCaliberKey(path), null, path);
+    }
+    /** Normalize a gunpack AmmoId ("tacz:556x45", "eft:556x45_m855", "pack:5_56x45", "x:9mm") to a table caliber key. */
+    public static String canonicalCaliber(String ammoId) {
+        return parseAmmoId(ammoId).caliber();
+    }
+    private static String canonicalCaliberKey(String path) {
         String n = path.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
         return switch (n) {
             case "9mm", "9x19", "9x19mm", "919" -> "9x19";
             case "308", "308win", "762x51", "76251", "762nato" -> "762x51";
             case "12g", "12ga", "12gauge", "12x70" -> "12ga";
+            case "2070", "20ga", "20gauge", "20x70" -> "20ga";
             case "338lapua", "338lapuamagnum", "338lm" -> "338";
             case "300blackout", "300aac", "762x35" -> "300blk";
             case "762x54r", "76254r" -> "762x54";
@@ -87,8 +136,31 @@ public final class AmmoTypes {
             case "46", "46x30", "46x30mm" -> "46x30";
             case "50bmg", "127x99" -> "50bmg";
             case "9x39", "939" -> "9x39";
+            case "366tkm" -> "366tkm";
             default -> n;
         };
+    }
+    /** Sibling named AmmoId for another type of the same caliber, or null when
+     *  the source id is caliber-only. Existence must be checked by the caller. */
+    public static String siblingAmmoId(String ammoId, String defId) {
+        ParsedAmmo parsed = parseAmmoId(ammoId);
+        if (!parsed.named() || defId == null || defId.isEmpty()) return null;
+        String ns = ammoId.contains(":") ? ammoId.substring(0, ammoId.lastIndexOf(':')) : "tacz";
+        // reverse the type aliases so the sibling uses the gunpack's token
+        String token = defId.toLowerCase(Locale.ROOT);
+        token = switch (parsed.caliber() + "/" + token) {
+            case "556x45/warmageddon" -> "warmage";
+            case "762x39/t45m1" -> "t45m";
+            case "762x51/ultra_nosler" -> "un";
+            case "9x19/quakemaker" -> "qm";
+            case "46x30/action_sx" -> "asx";
+            case "46x30/fmj" -> "fmjsx";
+            case "46x30/ap_sx" -> "apsx";
+            case "50ae/hp" -> "jhp";
+            default -> token;
+        };
+        if (parsed.caliber().equals("12ga") && token.equals("buckshot")) token = "7";
+        return ns + ":" + parsed.prefix() + "_" + token;
     }
 
     // ---------- registry ----------
@@ -115,8 +187,9 @@ public final class AmmoTypes {
     /** Resolve a stored ammo type id; falls back to the representative of the generic type. */
     public static AmmoDef resolve(String ammoId, String typeId, AmmoType type) {
         List<AmmoDef> list = typesFor(ammoId);
-        if (typeId != null && !typeId.isEmpty())
-            for (AmmoDef v : list) if (v.id().equalsIgnoreCase(typeId)) return v;
+        String wanted = (typeId != null && !typeId.isEmpty()) ? typeId : parseAmmoId(ammoId).typeId();
+        if (wanted != null && !wanted.isEmpty())
+            for (AmmoDef v : list) if (v.id().equalsIgnoreCase(wanted)) return v;
         return representative(ammoId, type);
     }
     /** Representative of a generic type, or null when this caliber has no such type
@@ -137,8 +210,8 @@ public final class AmmoTypes {
     /** Default tracer glow color by caliber origin: Russian/Chinese green, shotgun orange, else red. */
     public static int defaultGlowColor(String caliberKey) {
         return switch (caliberKey == null ? "" : caliberKey) {
-            case "545x39", "762x39", "762x54", "9x39", "762x25", "58x42" -> 0x3DFF57;
-            case "12ga" -> 0xFF9500;
+            case "545x39", "762x39", "762x54", "9x39", "762x25", "58x42", "127x55", "366tkm", "9x21" -> 0x3DFF57;
+            case "12ga", "20ga" -> 0xFF9500;
             default -> 0xFF3B30;
         };
     }
@@ -177,6 +250,18 @@ public final class AmmoTypes {
         if (strength <= 0 || distance <= 0) return 1.0;
         double range = Math.max(50.0, clamp(velocity, 50, 2000) * 0.45);
         return 1.0 / (1.0 + strength * distance / range * 0.35);
+    }
+    /**
+     * Damage multiplier for one hit. Named ammo (eft:556x45_m995): the
+     * gunpack bullet data already carries per-type damage/speed/distance
+     * adjust, so only the penetration curve is layered on (no double count).
+     * Caliber-only ammo with our NBT type: full formula.
+     */
+    public static double damageMultiplier(boolean named, AmmoDef def, double globalMul,
+                                          double penFactor, double distance, double velocityStrength) {
+        if (named) return globalMul * penFactor;
+        return def.damage() * globalMul * penFactor
+            * velocityFactor(distance, def.velocity(), velocityStrength);
     }
     /** Production count for a cost tier relative to the caliber's base recipe count. */
     public static int productionCount(int baseCount, int costTier) {
@@ -410,7 +495,7 @@ public final class AmmoTypes {
             calibers.add(en.getKey(), c);
         }
         JsonObject root = new JsonObject();
-        root.addProperty("version", 2);
+        root.addProperty("version", 3);
         root.add("calibers", calibers);
         return new GsonBuilder().setPrettyPrinting().create().toJson(root) + "\n";
     }
@@ -450,12 +535,47 @@ public final class AmmoTypes {
                 }
                 Files.writeString(file, defaultJson());
             }
-            String err = replaceFromJson(Files.readString(file));
-            if (err == null) { localTable = table; localJson = sourceJson; serverApplied = false; }
+            String text = Files.readString(file);
+            String err = replaceFromJson(text);
+            if (err == null) {
+                // Older config (pre-v1.3.0): merge in default calibers/types the
+                // file predates (e.g. Tarkov gunpack calibers), keeping every
+                // user edit. Written back as version 3, so later deletions stick.
+                if (configVersion(text) < 3 && mergeMissingDefaults())
+                    Files.writeString(file, sourceJson);
+                localTable = table; localJson = sourceJson; serverApplied = false;
+            }
             return err;
         } catch (IOException e) {
             return "cannot read " + file + ": " + e.getMessage();
         }
+    }
+    private static int configVersion(String json) {
+        try {
+            JsonElement root = JsonParser.parseString(json);
+            if (root.isJsonObject() && root.getAsJsonObject().has("version"))
+                return root.getAsJsonObject().get("version").getAsInt();
+        } catch (Exception ignored) {}
+        return 0;
+    }
+    /** Add default definitions missing from the current table. Returns true if changed. */
+    static synchronized boolean mergeMissingDefaults() {
+        Table defaults;
+        try { defaults = parseTable(defaultJson()); } catch (Exception e) { return false; }
+        Set<String> have = new HashSet<>();
+        for (AmmoDef d : table.defs()) have.add(d.caliber() + "/" + d.id());
+        List<AmmoDef> defs = new ArrayList<>(table.defs());
+        boolean changed = false;
+        for (AmmoDef d : defaults.defs())
+            if (have.add(d.caliber() + "/" + d.id()) && defs.size() < MAX_TYPES) { defs.add(d); changed = true; }
+        Map<String, BaseCost> costs = new LinkedHashMap<>(table.baseCosts());
+        defaults.baseCosts().forEach((k, v) -> { if (costs.putIfAbsent(k, v) == null) {} });
+        Map<String, String> labels = new LinkedHashMap<>(table.labels());
+        defaults.labels().forEach(labels::putIfAbsent);
+        if (!changed && costs.size() == table.baseCosts().size()) return false;
+        table = new Table(List.copyOf(defs), Map.copyOf(costs), Map.copyOf(labels));
+        sourceJson = toJson(table);
+        return true;
     }
     /** Apply a server-synced table on the client, remembering the local one. */
     public static synchronized String applyServerJson(String json) {

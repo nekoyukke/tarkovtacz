@@ -1,0 +1,32 @@
+{
+ "materials": [
+  {
+   "item": {
+    "item": "minecraft:paper"
+   },
+   "count": 1
+  },
+  {
+   "item": {
+    "item": "minecraft:glowstone_dust"
+   },
+   "count": 2
+  },
+  {
+   "item": {
+    "tag": "forge:ingots/copper"
+   },
+   "count": 2
+  }
+ ],
+ "result": {
+  "type": "custom",
+  "group": "tacz:ammo",
+  "item": {
+   "item": "tarkovtacz:ammo_kit_tracer",
+   "count": 1,
+   "nbt": "{}"
+  }
+ },
+ "type": "tacz:gun_smith_table_crafting"
+}

@@ -35,7 +35,7 @@ public final class Events {
     private record Snapshot(ItemStack gun, String gunId, int totalBefore, List<GunState.Round> queueBefore, Map<Integer, SlotAmmo> slots) {}
     private record MagTask(ItemStack gun, String gunId, long finishTick, long startTick, boolean fast) {}
     private record ClearTask(ItemStack gun, String jam, long finishTick) {}
-    private record Fired(AmmoType type, String ammoTypeId, String ammoId, String gunId, long tick) {}
+    private record Fired(AmmoType type, String ammoTypeId, String ammoId, String gunId, long tick, boolean named) {}
     private static final Map<UUID, Snapshot> SNAPSHOTS = new ConcurrentHashMap<>();
     private static final Map<UUID, MagTask> MAG_TASKS = new ConcurrentHashMap<>();
     private static final Map<UUID, ClearTask> CLEAR_TASKS = new ConcurrentHashMap<>();
@@ -79,8 +79,36 @@ public final class Events {
             String feed = idx.getGunData().getReloadData().getType() == FeedType.MAGAZINE ? "magazine" : "internal";
             if (!Config.ENABLE_MAGAZINES.get()) feed = "internal";
             return Profile.resolve(gunId, id.getPath(),
-                idx.getGunData().getAmmoId() == null ? null : idx.getGunData().getAmmoId().toString(), feed);
+                idx.getGunData().getAmmoId() == null ? null : idx.getGunData().getAmmoId().toString(), feed,
+                idx.getType());
         }).orElseGet(() -> Profile.resolve(gunId, id.getPath(), null, "internal"));
+    }
+
+    private static boolean explosive(ItemStack gun, Profile prof) {
+        return (prof != null && prof.explosive) || GunState.isExplosiveCaliber(caliberOf(gun));
+    }
+    /** Detect an external Arcana ammo-type switch and clear stale queue/mag
+     *  state (Arcana returns the loaded rounds on switch, so the old queue no
+     *  longer describes the gun). No-op when the selection is not readable. */
+    private static void checkArcanaSwitch(ItemStack gun) {
+        if (IGun.getIGunOrNull(gun) == null) return;
+        String base = caliberOf(gun);
+        if (base == null) return;
+        String current = ArcanaCompat.currentAmmoId(gun, base);
+        if (current == null) return;
+        String last = ArcanaCompat.lastSeen(gun);
+        if (last == null) { ArcanaCompat.remember(gun, current); return; }
+        if (current.equals(last)) return;
+        int total = TarkovTacz.totalRounds(gun);
+        List<GunState.Round> q = GunState.queue(gun);
+        boolean queueMatches = !q.isEmpty() && q.get(0).ammoId().equals(current);
+        if (!queueMatches) {
+            GunState.setQueue(gun, GunState.resync(List.of(), total, current));
+            GunState.tag(gun).remove("magFamily");
+            GunState.tag(gun).remove("magCapacity");
+            GunState.tag(gun).putBoolean("checked", false);
+        }
+        ArcanaCompat.remember(gun, current);
     }
 
     // ---------- reload ----------
@@ -106,6 +134,7 @@ public final class Events {
         ItemStack gun = e.getGunItemStack();
         Profile prof = TarkovTacz.profileOf(gun);
         if (prof == null || !prof.enabled) return;
+        checkArcanaSwitch(gun);
         if (jamEnabled(prof) && GunState.jam(gun) != null) { e.setCanceled(true); msg(player, "msg.tarkovtacz.jammed"); return; }
         MagTask existing = MAG_TASKS.get(player.getUUID());
         if (existing != null) {
@@ -122,7 +151,7 @@ public final class Events {
             return;
         }
         boolean magazineFeed = Config.ENABLE_MAGAZINES.get() && prof.magazine && "magazine".equals(prof.feed)
-            && !player.getAbilities().instabuild && !GunState.isExplosiveCaliber(caliberOf(gun));
+            && !player.getAbilities().instabuild && !explosive(gun, prof);
         if (magazineFeed) {
             ItemStack candidate = findMagazine(player, gun, prof, false);
             if (candidate.isEmpty() && !Config.MAG_FALLBACK_LOOSE.get()) {
@@ -156,7 +185,7 @@ public final class Events {
         // internal feed: snapshot inventory ammo for queue reconstruction at finish.
         // Slot -1 is the offhand (TaCZ may consume from there); the gun stack
         // identity is kept so the queue cannot land on a second gun of same type.
-        if (GunState.isExplosiveCaliber(caliberOf(gun))) { SNAPSHOTS.remove(player.getUUID()); return; }
+        if (explosive(gun, prof)) { SNAPSHOTS.remove(player.getUUID()); return; }
         SNAPSHOTS.put(player.getUUID(), new Snapshot(gun, gunIdOf(gun), TarkovTacz.totalRounds(gun),
             GunState.resync(GunState.queue(gun), TarkovTacz.totalRounds(gun), caliberOf(gun)),
             snapshotSlots(player, gun)));
@@ -180,7 +209,7 @@ public final class Events {
         ItemStack gun = e.getGunItemStack();
         Profile prof = TarkovTacz.profileOf(gun);
         if (prof == null || !prof.enabled) { SNAPSHOTS.remove(player.getUUID()); return; }
-        if (GunState.isExplosiveCaliber(caliberOf(gun))) {
+        if (explosive(gun, prof)) {
             SNAPSHOTS.remove(player.getUUID());
             GunState.setQueue(gun, List.of()); // grenade/rocket: no def queue at all
             return;
@@ -220,7 +249,11 @@ public final class Events {
         // Extended-mag attachment neutralization applies even when ammo types are
         // disabled: cap at base capacity and return the excess rounds.
         if (Config.DISABLE_EXTENDED_MAG_ATTACHMENT.get()) {
-            int baseCap = TarkovTacz.indexOf(gun).map(i -> i.getGunData().getAmmoAmount()).orElse(total);
+            // magazine-fed guns: capacity is the magazine's (standard capacity
+            // from extended_mag_ammo_amount when base is a short magazine);
+            // internal guns keep the tube/bolt base capacity
+            int baseCap = "magazine".equals(prof.feed) ? TarkovTacz.standardCapacity(gun)
+                : TarkovTacz.indexOf(gun).map(i -> i.getGunData().getAmmoAmount()).orElse(total);
             IGun iGun = IGun.getIGunOrNull(gun);
             int barrel = (iGun != null && iGun.hasBulletInBarrel(gun)) ? 1 : 0;
             int capTotal = baseCap + barrel;
@@ -242,7 +275,8 @@ public final class Events {
         // so later shells keep their def instead of padding FMJ. The next
         // GunReloadEvent overwrites it; death/logout cleanup removes it.
         if (typesEnabled && snap != null && snap.gun() == gun) {
-            int capTotal = TarkovTacz.indexOf(gun).map(i -> i.getGunData().getAmmoAmount()).orElse(total)
+            int capTotal = ("magazine".equals(prof.feed) ? TarkovTacz.standardCapacity(gun)
+                : TarkovTacz.indexOf(gun).map(i -> i.getGunData().getAmmoAmount()).orElse(total))
                 + ((IGun.getIGunOrNull(gun) != null && IGun.getIGunOrNull(gun).hasBulletInBarrel(gun)) ? 1 : 0);
             Map<Integer, SlotAmmo> remaining = snapshotSlots(player, gun);
             if (total < capTotal && !remaining.isEmpty())
@@ -352,6 +386,16 @@ public final class Events {
         if (barrel && !oldQueue.isEmpty()) newQueue.add(oldQueue.get(0));
         newQueue.addAll(newMagQueue);
         GunState.setQueue(gun, newQueue);
+        // Point Arcana's selection at the head round so its bullet data matches
+        // the magazine; if the stored entry cannot be identified, leave it and
+        // remember the observed selection (no false switch detection later).
+        if (!newQueue.isEmpty()) {
+            String base = caliberOf(gun);
+            String observed = base == null ? null : ArcanaCompat.currentAmmoId(gun, base);
+            boolean written = observed != null
+                && ArcanaCompat.writeCurrentAmmoId(gun, observed, newQueue.get(0).ammoId());
+            ArcanaCompat.remember(gun, written ? newQueue.get(0).ammoId() : observed);
+        }
         GunState.tag(gun).putString("magFamily", GunState.magFamily(newMag));
         GunState.tag(gun).putInt("magCapacity", GunState.magCapacity(newMag));
         GunState.tag(gun).putDouble("magCondition", GunState.condition(newMag));
@@ -381,13 +425,15 @@ public final class Events {
                 new MobJam(gun, now() + 60)); // pre-existing mob jam: auto-clear
             return;
         }
+        if (shooter instanceof ServerPlayer) checkArcanaSwitch(gun);
         if (!jamEnabled(prof)) return;
         if (!(shooter instanceof Player) && !Config.APPLY_TO_MOBS.get()) return;
-        if (GunState.isExplosiveCaliber(caliberOf(gun))) return;
+        if (explosive(gun, prof)) return;
         if (TarkovTacz.totalRounds(gun) <= 0) return; // dry click cannot jam
         if (shooter instanceof Player p && p.getAbilities().instabuild) return;
         List<GunState.Round> q = GunState.queue(gun);
-        boolean headMatchesCaliber = !q.isEmpty() && q.get(0).ammoId().equals(caliberOf(gun));
+        boolean headMatchesCaliber = !q.isEmpty()
+            && AmmoTypes.canonicalCaliber(q.get(0).ammoId()).equals(AmmoTypes.canonicalCaliber(caliberOf(gun)));
         double nextJamMul = (!headMatchesCaliber || !typesEnabled(prof)) ? 1.0 : q.get(0).def().jamMultiplier();
         double chance = JamMath.chance(Config.JAM_BASE.get(), Config.JAM_CONDITION_FACTOR.get(), Config.JAM_HEAT_FACTOR.get(),
             GunState.condition(gun), GunState.heat(gun), GunState.magConditionInGun(gun), nextJamMul,
@@ -410,7 +456,7 @@ public final class Events {
         ItemStack gun = e.getGunItemStack();
         Profile prof = TarkovTacz.profileOf(gun);
         if (prof == null || !prof.enabled) return;
-        if (GunState.isExplosiveCaliber(caliberOf(gun))) return; // no def queue/wear/heat for grenades/rockets
+        if (explosive(gun, prof)) return; // no def queue/wear/heat for grenades/rockets
         LivingEntity shooter = e.getShooter();
         if (shooter != null && !(shooter instanceof Player) && !Config.APPLY_TO_MOBS.get()) return;
         if (shooter instanceof Player p && p.getAbilities().instabuild) {
@@ -418,26 +464,35 @@ public final class Events {
             return;
         }
         List<GunState.Round> q = GunState.queue(gun);
-        AmmoTypes.AmmoDef fired = AmmoTypes.representative(caliberOf(gun), AmmoType.FMJ);
-        String firedAmmoId = caliberOf(gun);
+        String currentAmmoId = ArcanaCompat.currentAmmoId(gun, caliberOf(gun));
+        if (currentAmmoId == null) currentAmmoId = caliberOf(gun);
+        AmmoTypes.AmmoDef fired = AmmoTypes.resolve(currentAmmoId, null, AmmoType.FMJ);
+        String firedAmmoId = currentAmmoId;
         IGun iGun = IGun.getIGunOrNull(gun);
         if (!q.isEmpty()) {
             GunState.Round r = q.remove(0);
-            if (r.ammoId().equals(caliberOf(gun))) { fired = r.def(); firedAmmoId = r.ammoId(); }
+            if (AmmoTypes.canonicalCaliber(r.ammoId())
+                    .equals(AmmoTypes.canonicalCaliber(caliberOf(gun)))) {
+                fired = r.def(); firedAmmoId = r.ammoId();
+            }
             // else: caliber was switched while loaded (e.g. Arcana): old def
-            // performance must not apply; fall back to FMJ of the current caliber.
+            // performance must not apply; fall back to the current type.
         }
         else if (iGun != null && iGun.useInventoryAmmo(gun) && e.getShooter() instanceof Player p) {
             // inventory-fed gun with no queue: the round came from loose ammo
-            ItemStack loose = TarkovTacz.findLooseAmmo(p, caliberOf(gun));
-            if (loose != null) fired = GunState.ammoDefOf(loose, caliberOf(gun));
+            ItemStack loose = TarkovTacz.findLooseAmmoByCaliber(p, AmmoTypes.canonicalCaliber(caliberOf(gun)));
+            if (loose != null) {
+                firedAmmoId = String.valueOf(IAmmo.getIAmmoOrNull(loose).getAmmoId(loose));
+                fired = GunState.ammoDefOf(loose, firedAmmoId);
+            }
         }
-        GunState.setQueue(gun, GunState.resync(q, TarkovTacz.totalRounds(gun), caliberOf(gun)));
+        GunState.setQueue(gun, GunState.resync(q, TarkovTacz.totalRounds(gun), currentAmmoId));
         GunState.setCondition(gun, GunState.condition(gun) - Config.CONDITION_WEAR.get() * prof.wearMul);
         GunState.setHeat(gun, GunState.heat(gun) + Config.HEAT_PER_SHOT.get());
         GunState.tag(gun).putDouble("magCondition", Math.max(0, GunState.magConditionInGun(gun) - 0.005));
         if (shooter != null) {
-            LAST_FIRED.put(shooter.getUUID(), new Fired(fired.type(), fired.id(), firedAmmoId, gunIdOf(gun), now()));
+            LAST_FIRED.put(shooter.getUUID(), new Fired(fired.type(), fired.id(), firedAmmoId, gunIdOf(gun), now(),
+                AmmoTypes.parseAmmoId(firedAmmoId).named()));
             spawnGlowTrail(shooter, fired);
         }
         GunState.tag(gun).putBoolean("checked", false); // count changed: re-check to know exactly
@@ -498,8 +553,13 @@ public final class Events {
         double penFactor = AmmoTypes.penFactor(def.penetration(), armorRating,
             Config.PEN_CURVE_STEEPNESS.get(), Config.MIN_PEN_FACTOR.get());
         double distance = e.getHurtEntity() == null ? 0 : attacker.distanceTo(e.getHurtEntity());
-        double mul = def.damage() * Config.AMMO_DAMAGE_MUL.get() * penFactor
-            * AmmoTypes.velocityFactor(distance, def.velocity(), Config.VELOCITY_FALLOFF.get());
+        // Named ammo (eft:556x45_m995): the gunpack's bullet data already
+        // carries per-type damage, speed and distance adjust, so applying our
+        // damage multiplier / velocity falloff would double-count. Only the
+        // penetration curve (single armor model, see below) is layered on.
+        // Caliber-only ammo with our NBT type gets the full formula.
+        double mul = AmmoTypes.damageMultiplier(fired.named(), def, Config.AMMO_DAMAGE_MUL.get(),
+            penFactor, distance, Config.VELOCITY_FALLOFF.get());
         if (prof != null) mul *= prof.damageMul;
         mul = Math.max(0, Math.min(mul, Config.DMG_CAP.get()));
         try {
@@ -572,6 +632,7 @@ public final class Events {
     public static void onPlayerTick(TickEvent.PlayerTickEvent e) {
         if (e.phase != TickEvent.Phase.END || !(e.player instanceof ServerPlayer player)) return;
         long now = now();
+        if ((now + player.getId()) % 10 == 0) checkArcanaSwitch(player.getMainHandItem());
         processStarter(player);
         processMagCheck(player, now);
         MagTask mag = MAG_TASKS.get(player.getUUID());
@@ -715,7 +776,7 @@ public final class Events {
         if (!Config.DISABLE_EXTENDED_MAG_ATTACHMENT.get() || IGun.getIGunOrNull(gun) == null) return;
         Profile prof = TarkovTacz.profileOf(gun);
         if (prof == null || !prof.enabled || "magazine".equals(prof.feed)) return;
-        if (GunState.isExplosiveCaliber(caliberOf(gun))) return;
+        if (explosive(gun, prof)) return;
         int total = TarkovTacz.totalRounds(gun);
         int baseCap = TarkovTacz.indexOf(gun).map(i -> i.getGunData().getAmmoAmount()).orElse(total);
         IGun iGun = IGun.getIGunOrNull(gun);
@@ -786,10 +847,23 @@ public final class Events {
                             + " (see /tarkovtacz ammo list " + caliber + ")"));
                         return 0;
                     }
+                    String giveId = ammoId;
+                    if (TimelessAPI.getCommonAmmoIndex(new ResourceLocation(giveId)).isEmpty()) {
+                        // caliber-key form for gunpack-only calibers: eft:<token>_<type>
+                        String token = switch (AmmoTypes.canonicalCaliber(ammoId)) {
+                            case "12ga" -> "12g"; case "20ga" -> "2070";
+                            case "366tkm" -> "366_tkm"; case "762x54" -> "762x54r";
+                            case "50bmg" -> "127x99"; case "127x55" -> "127x55";
+                            default -> AmmoTypes.canonicalCaliber(ammoId);
+                        };
+                        String cand = AmmoTypes.siblingAmmoId("eft:" + token + "_fmj", def.id());
+                        if (cand != null && TimelessAPI.getCommonAmmoIndex(new ResourceLocation(cand)).isPresent())
+                            giveId = cand;
+                    }
                     int count = IntegerArgumentType.getInteger(ctx, "count");
                     while (count > 0) {
                         int n = Math.min(64, count); count -= n;
-                        TarkovTacz.giveOrDrop(p, TarkovTacz.makeAmmoDef(ammoId, def, n));
+                        TarkovTacz.giveOrDrop(p, TarkovTacz.makeAmmoDef(giveId, def, n));
                     }
                     return 1;
                 })))));
@@ -815,6 +889,15 @@ public final class Events {
                     p.sendSystemMessage(Component.literal("[tarkovtacz] unknown ammo type/def '" + arg
                         + "' for " + caliber));
                     return 0;
+                }
+                String sibling = AmmoTypes.siblingAmmoId(caliber, def.id());
+                if (sibling != null && !sibling.equals(caliber)) {
+                    if (TimelessAPI.getCommonAmmoIndex(new ResourceLocation(sibling)).isEmpty()) {
+                        p.sendSystemMessage(Component.literal("[tarkovtacz] named ammo '" + sibling
+                            + "' does not exist in the loaded packs"));
+                        return 0;
+                    }
+                    iAmmo.setAmmoId(hand, new ResourceLocation(sibling));
                 }
                 GunState.setAmmoDef(hand, def);
                 msg(p, "msg.tarkovtacz.ammo_converted", def.displayName(), hand.getCount());
@@ -862,9 +945,18 @@ public final class Events {
         String caliber = String.valueOf(idx.getGunData().getAmmoId());
         String feed = idx.getGunData().getReloadData().getType() == FeedType.MAGAZINE ? "magazine" : "internal";
         if (!Config.ENABLE_MAGAZINES.get()) feed = "internal"; // reflect system OFF
-        Profile prof = Profile.resolve(gunId.toString(), gunId.getPath(), caliber, feed);
-        return gunId + " type=" + idx.getType() + " caliber=" + caliber + " feed=" + prof.feed
-            + " family=" + ("magazine".equals(prof.feed) ? prof.family : "-") + " rule=" + prof.familyRule;
+        Profile prof = Profile.resolve(gunId.toString(), gunId.getPath(), caliber, feed, idx.getType());
+        var parsed = AmmoTypes.parseAmmoId(caliber);
+        var def = AmmoTypes.resolve(caliber, null, AmmoType.FMJ);
+        int[] ext = idx.getGunData().getExtendedMagAmmoAmount();
+        return gunId + " type=" + idx.getType()
+            + " caliber=" + parsed.caliber() + " baseAmmo=" + caliber
+            + " currentType=" + (parsed.named() ? def.id() + "(pen" + String.format("%.0f", def.penetration()) + ")" : "-")
+            + " feed=" + prof.feed + (prof.explosive ? "(explosive)" : "")
+            + " family=" + ("magazine".equals(prof.feed) ? prof.family : "-") + " rule=" + prof.familyRule
+            + " cap=" + idx.getGunData().getAmmoAmount()
+            + (ext != null && ext.length > 0 ? "/" + java.util.Arrays.toString(ext) : "")
+            + " script=" + (idx.getGunData().getScript() == null ? "-" : idx.getGunData().getScript());
     }
     private static int inspect(CommandSourceStack p, String namespace) {
         var guns = allGuns();
@@ -908,7 +1000,8 @@ public final class Events {
                 String caliber = String.valueOf(en.getValue().getGunData().getAmmoId());
                 String feed = en.getValue().getGunData().getReloadData().getType() == FeedType.MAGAZINE ? "magazine" : "internal";
                 if (!Config.ENABLE_MAGAZINES.get()) feed = "internal";
-                Profile prof = Profile.resolve(en.getKey().toString(), en.getKey().getPath(), caliber, feed);
+                Profile prof = Profile.resolve(en.getKey().toString(), en.getKey().getPath(), caliber, feed,
+                    en.getValue().getType());
                 sb.append("# ").append(describeGun(en.getKey(), en.getValue())).append('\n');
                 sb.append(en.getKey()).append(";family=").append(prof.family).append(";feed=").append(prof.feed).append('\n');
             }
@@ -958,7 +1051,7 @@ public final class Events {
         if (!findMagazine(player, gun, prof, true).isEmpty()) return;
         if (player.getInventory().getFreeSlot() < 0) return; // no room: retry on next pickup, flag untouched
         GunState.tag(gun).putBoolean("starterMagGiven", true);
-        int cap = TarkovTacz.indexOf(gun).map(i -> i.getGunData().getAmmoAmount()).orElse(30);
+        int cap = TarkovTacz.standardCapacity(gun);
         TarkovTacz.giveOrDrop(player, TarkovTacz.makeMagazine(prof.family, Math.min(cap, prof.capFor(prof.family))));
         msg(player, "msg.tarkovtacz.starter_magazine", prof.family);
     }

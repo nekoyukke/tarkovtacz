@@ -1,0 +1,29 @@
+{
+ "materials": [
+  {
+   "item": {
+    "tag": "forge:ingots/copper"
+   },
+   "count": 25
+  },
+  {
+   "item": {
+    "tag": "forge:gunpowder"
+   },
+   "count": 8
+  }
+ ],
+ "result": {
+  "type": "ammo",
+  "group": "ifp_rifle_cartridges",
+  "id": "tacz:762x54",
+  "count": 48,
+  "nbt": {
+   "tarkovtacz": {
+    "ammoType": "hp",
+    "ammoTypeId": "hpbt"
+   }
+  }
+ },
+ "type": "tacz:gun_smith_table_crafting"
+}

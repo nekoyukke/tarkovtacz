@@ -27,7 +27,7 @@ public class MagazineItem extends Item {
             if (!level.isClientSide) player.displayClientMessage(Component.translatable("msg.tarkovtacz.mag_full"), true);
             return InteractionResultHolder.fail(mag);
         }
-        if (TarkovTacz.findLooseAmmo(player, GunState.magAmmoId(mag)) == null) {
+        if (TarkovTacz.findLooseAmmoByCaliber(player, TarkovTacz.magCaliberKey(mag)) == null) {
             if (!level.isClientSide) player.displayClientMessage(Component.translatable("msg.tarkovtacz.no_loose_ammo"), true);
             return InteractionResultHolder.fail(mag);
         }
@@ -46,7 +46,7 @@ public class MagazineItem extends Item {
         if (TarkovTacz.packOneRound(player, mag)) {
             level.playSound(null, player.blockPosition(), SoundEvents.CROSSBOW_LOADING_END, SoundSource.PLAYERS, 0.5f, 1.4f);
             if (GunState.queue(mag).size() >= GunState.magCapacity(mag)
-                    || TarkovTacz.findLooseAmmo(player, GunState.magAmmoId(mag)) == null)
+                    || TarkovTacz.findLooseAmmoByCaliber(player, TarkovTacz.magCaliberKey(mag)) == null)
                 player.stopUsingItem();
         } else {
             player.stopUsingItem();

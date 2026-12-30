@@ -10,7 +10,7 @@ public final class Profile {
     public int[] grid;
     public double jamMul = 1, wearMul = 1, reloadMul = 1, damageMul = 1;
     public int magCap = -1;
-    public boolean ammoTypes = true, jam = true, magazine = true, enabled = true;
+    public boolean ammoTypes = true, jam = true, magazine = true, enabled = true, explosive = false;
 
     // resolve() runs on tooltip/render paths; cache per gun until config changes.
     // Callers must not mutate the returned profile.
@@ -18,21 +18,41 @@ public final class Profile {
     private static int cacheConfigHash = Integer.MIN_VALUE;
 
     public static Profile resolve(String gunId, String gunPath, String ammoId, String autoFeed) {
+        return resolve(gunId, gunPath, ammoId, autoFeed, null);
+    }
+    public static Profile resolve(String gunId, String gunPath, String ammoId, String autoFeed, String gunType) {
         int hash = Config.PROFILES.get().hashCode();
         synchronized (CACHE) {
             if (hash != cacheConfigHash) { CACHE.clear(); cacheConfigHash = hash; }
-            Profile hit = CACHE.get(gunId + "|" + ammoId + "|" + autoFeed);
+            Profile hit = CACHE.get(gunId + "|" + ammoId + "|" + autoFeed + "|" + gunType);
             if (hit != null) return hit;
         }
-        Profile p = resolveUncached(gunId, gunPath, ammoId, autoFeed);
-        synchronized (CACHE) { CACHE.put(gunId + "|" + ammoId + "|" + autoFeed, p); }
+        Profile p = resolveUncached(gunId, gunPath, ammoId, autoFeed, gunType);
+        synchronized (CACHE) { CACHE.put(gunId + "|" + ammoId + "|" + autoFeed + "|" + gunType, p); }
         return p;
     }
-    private static Profile resolveUncached(String gunId, String gunPath, String ammoId, String autoFeed) {
+    // Guns whose gunpack data says magazine feed but which are really internal
+    // (bolt / tube / revolver / single-shot launcher; script-driven reloads in
+    // the Tarkov gunpack). Config profiles still override these defaults.
+    private static final Set<String> BUILTIN_INTERNAL = Set.of(
+        "m9130", "m9130s", "mosin", "mp133", "mp153", "toz106", "rsh12", "gl40");
+    public static boolean builtinInternal(String gunPath) {
+        return gunPath != null && BUILTIN_INTERNAL.contains(gunPath.toLowerCase(Locale.ROOT));
+    }
+    public static boolean builtinExplosive(String gunPath, String gunType, String ammoId) {
+        return (gunPath != null && gunPath.equalsIgnoreCase("gl40"))
+            || "rpg".equals(gunType) || GunState.isExplosiveCaliber(ammoId);
+    }
+    private static Profile resolveUncached(String gunId, String gunPath, String ammoId, String autoFeed, String gunType) {
         Profile p = new Profile();
         FamilyTable.Result fr = FamilyTable.estimate(gunPath, ammoId);
         p.family = fr.family(); p.familyRule = fr.rule();
         p.feed = autoFeed;
+        if (builtinInternal(gunPath)) p.feed = "internal";
+        if (builtinExplosive(gunPath, gunType, ammoId)) {
+            p.explosive = true;
+            p.feed = "internal";
+        }
         // collect matching entries with specificity score, apply low->high
         record Entry(int score, Map<String, String> kv) {}
         List<Entry> entries = new ArrayList<>();
@@ -60,6 +80,7 @@ public final class Profile {
             if (kv.containsKey("magCap")) try { p.magCap = Math.max(1, Math.min(200, Integer.parseInt(kv.get("magCap")))); } catch (NumberFormatException ignored) {}
             p.ammoTypes = bool(kv, "ammoTypes", p.ammoTypes); p.jam = bool(kv, "jam", p.jam);
             p.magazine = bool(kv, "magazine", p.magazine); p.enabled = bool(kv, "enabled", p.enabled);
+            p.explosive = bool(kv, "explosive", p.explosive);
         }
         if ("internal".equals(p.feed)) { /* family kept for display but unused */ }
         return p;

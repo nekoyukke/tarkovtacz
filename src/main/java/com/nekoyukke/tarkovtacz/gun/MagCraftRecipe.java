@@ -39,6 +39,12 @@ public class MagCraftRecipe extends ShapelessRecipe {
             case "9x19" -> "mp5";
             case "45acp" -> "m1911";
             case "50ae" -> "deagle";
+            case "127x55" -> "ash12";
+            case "366tkm" -> "ak762";      // .366 TKM feeds from AK magazines
+            case "9x21" -> "sr2";
+            case "58x42" -> "qbz95";
+            case "22lr" -> "sv99";
+            case "50bmg" -> "ak50";
             default -> FamilyTable.genericFamily(ammoId);
         };
     }
@@ -54,7 +60,9 @@ public class MagCraftRecipe extends ShapelessRecipe {
     public static int defaultCapacity(String family) {
         return switch (family) {
             case "glock" -> 17; case "m1911", "deagle" -> 7; case "usp" -> 12; case "svd" -> 10;
-            case "sr25", "scarh", "fal", "g3", "vss" -> 20; case "p90" -> 50;
+            case "sr25", "scarh", "fal", "g3", "vss", "qsz92", "fn57", "ucp", "ash12" -> 20;
+            case "mp443" -> 17; case "vks", "sv99", "vpo101" -> 10; case "ak50" -> 10;
+            case "p90" -> 50;
             case "mp7" -> 40;
             default -> 30;
         };

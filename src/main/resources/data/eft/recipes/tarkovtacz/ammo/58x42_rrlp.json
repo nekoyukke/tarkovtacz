@@ -1,0 +1,23 @@
+{
+ "materials": [
+  {
+   "item": {
+    "tag": "forge:ingots/copper"
+   },
+   "count": 3
+  },
+  {
+   "item": {
+    "tag": "forge:gunpowder"
+   },
+   "count": 1
+  }
+ ],
+ "result": {
+  "type": "ammo",
+  "group": "tacz:ammo",
+  "id": "eft:58x42_rrlp",
+  "count": 20
+ },
+ "type": "tacz:gun_smith_table_crafting"
+}

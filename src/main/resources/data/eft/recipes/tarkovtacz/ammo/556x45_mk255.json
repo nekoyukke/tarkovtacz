@@ -1,0 +1,23 @@
+{
+ "materials": [
+  {
+   "item": {
+    "tag": "forge:ingots/copper"
+   },
+   "count": 4
+  },
+  {
+   "item": {
+    "tag": "forge:gunpowder"
+   },
+   "count": 1
+  }
+ ],
+ "result": {
+  "type": "ammo",
+  "group": "tacz:ammo",
+  "id": "eft:556x45_mk255",
+  "count": 30
+ },
+ "type": "tacz:gun_smith_table_crafting"
+}

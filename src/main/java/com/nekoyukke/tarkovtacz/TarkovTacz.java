@@ -60,13 +60,17 @@ public class TarkovTacz {
             out.accept(KIT_AP.get()); out.accept(KIT_HP.get()); out.accept(KIT_TRACER.get()); out.accept(KIT_SUBSONIC.get());
             for (String fam : List.of("stanag", "ak762", "ak545", "ak556", "sr25", "scarh", "fal", "g3",
                     "mp5", "ump", "vector", "mp7", "mp9", "pp2000", "glock", "m1911", "usp", "deagle",
-                    "svd", "vss", "p90", "g36", "aug", "famas", "tavor")) {
+                    "svd", "vss", "p90", "g36", "aug", "famas", "tavor",
+                    "qsz92", "mp443", "fn57", "ucp", "ash12", "vks", "ak50", "qbz95", "sr2", "sv99", "vpo101")) {
                 for (int cap : new int[]{7, 10, 12, 17, 20, 30, 33, 40, 50, 60, 75, 100}) {
                     if (cap > FamilyTable.defaultCap(fam)) continue;
                     // standard capacities per family, plus extended/drum where allowed
                     boolean standard = switch (fam) {
                         case "m1911" -> cap == 7;
-                        case "svd" -> cap == 10;
+                        case "svd", "vks", "sv99", "vpo101", "ak50" -> cap == 10;
+                        case "qsz92", "fn57", "ucp", "ash12" -> cap == 20;
+                        case "mp443" -> cap == 17;
+                        case "qbz95", "sr2" -> cap == 30 || cap == 40;
                         case "usp" -> cap == 12 || cap == 20;
                         case "glock", "deagle" -> cap == 17 || cap == 33;
                         case "sr25", "scarh", "fal", "g3", "vss" -> cap == 20 || cap == 30;
@@ -112,7 +116,8 @@ public class TarkovTacz {
             String autoFeed = idx.getGunData().getReloadData().getType() == FeedType.MAGAZINE ? "magazine" : "internal";
             if (!Config.ENABLE_MAGAZINES.get()) autoFeed = "internal";
             return Profile.resolve(gunId.toString(), gunId.getPath(),
-                idx.getGunData().getAmmoId() == null ? null : idx.getGunData().getAmmoId().toString(), autoFeed);
+                idx.getGunData().getAmmoId() == null ? null : idx.getGunData().getAmmoId().toString(), autoFeed,
+                idx.getType());
         }).orElseGet(() -> Profile.resolve(gunId.toString(), gunId.getPath(), null, "internal"));
     }
     public static int totalRounds(ItemStack gunStack) {
@@ -139,11 +144,31 @@ public class TarkovTacz {
     public static ItemStack makeAmmo(String ammoId, AmmoType type, int count) {
         return makeAmmoDef(ammoId, AmmoTypes.representative(ammoId, type), count);
     }
+    /** Standard magazine capacity for a gun: gunpacks like Tacz from Tarkov
+     *  set base ammo_amount to a short magazine (often 10) and put the real
+     *  standard capacity in extended_mag_ammo_amount[0]. */
+    public static int standardCapacity(ItemStack gunStack) {
+        return indexOf(gunStack).map(idx -> {
+            int base = idx.getGunData().getAmmoAmount();
+            int[] ext = idx.getGunData().getExtendedMagAmmoAmount();
+            return ext != null && ext.length > 0 && ext[0] > base ? ext[0] : base;
+        }).orElse(30);
+    }
     public static ItemStack makeAmmoDef(String ammoId, AmmoTypes.AmmoDef def, int count) {
         Item item = BuiltInRegistries.ITEM.get(new ResourceLocation("tacz", "ammo"));
         ItemStack stack = new ItemStack(item, count);
         IAmmo iAmmo = IAmmo.getIAmmoOrNull(stack);
-        if (iAmmo != null && ammoId != null) iAmmo.setAmmoId(stack, new ResourceLocation(ammoId));
+        String id = ammoId;
+        if (def != null && ammoId != null) {
+            // Named-ammo packs: the type lives in the AmmoId itself, so a
+            // different def means the sibling named id (eft:556x45_m995),
+            // when that ammo actually exists in the loaded packs.
+            String sibling = AmmoTypes.siblingAmmoId(ammoId, def.id());
+            if (sibling != null && !sibling.equals(ammoId)
+                    && TimelessAPI.getCommonAmmoIndex(new ResourceLocation(sibling)).isPresent())
+                id = sibling;
+        }
+        if (iAmmo != null && id != null) iAmmo.setAmmoId(stack, new ResourceLocation(id));
         if (def != null) GunState.setAmmoDef(stack, def);
         return stack;
     }
@@ -164,21 +189,43 @@ public class TarkovTacz {
                                          : ammoId.equals(String.valueOf(a.getAmmoId(off))))) return off;
         return null;
     }
+    /** First loose-ammo stack whose parsed caliber matches (named types of
+     *  the same caliber mix freely: top-loading). */
+    public static ItemStack findLooseAmmoByCaliber(Player player, String caliberKey) {
+        for (ItemStack s : player.getInventory().items) {
+            IAmmo a = IAmmo.getIAmmoOrNull(s);
+            if (a != null && !GunState.isExplosiveCaliber(String.valueOf(a.getAmmoId(s)))
+                    && (caliberKey == null
+                        || AmmoTypes.canonicalCaliber(String.valueOf(a.getAmmoId(s))).equals(caliberKey)))
+                return s;
+        }
+        ItemStack off = player.getOffhandItem();
+        IAmmo a = IAmmo.getIAmmoOrNull(off);
+        if (a != null && !GunState.isExplosiveCaliber(String.valueOf(a.getAmmoId(off)))
+                && (caliberKey == null
+                    || AmmoTypes.canonicalCaliber(String.valueOf(a.getAmmoId(off))).equals(caliberKey)))
+            return off;
+        return null;
+    }
+    /** Caliber an empty magazine accepts: its family's caliber, if known. */
+    public static String magCaliberKey(ItemStack mag) {
+        String ammoId = GunState.magAmmoId(mag);
+        if (ammoId != null) return AmmoTypes.canonicalCaliber(ammoId);
+        return FamilyTable.familyCaliber(GunState.magFamily(mag));
+    }
     public static boolean packOneRound(Player player, ItemStack mag) {
         List<GunState.Round> q = GunState.queue(mag);
         if (q.size() >= GunState.magCapacity(mag)) return false;
-        String ammoId = GunState.magAmmoId(mag);
-        ItemStack loose = findLooseAmmo(player, ammoId);
+        ItemStack loose = findLooseAmmoByCaliber(player, magCaliberKey(mag));
         if (loose == null) return false;
-        IAmmo la = IAmmo.getIAmmoOrNull(loose);
-        if (la != null && GunState.isExplosiveCaliber(String.valueOf(la.getAmmoId(loose)))) return false;
         IAmmo a = IAmmo.getIAmmoOrNull(loose);
         String caliber = String.valueOf(a.getAmmoId(loose));
         AmmoTypes.AmmoDef def = GunState.ammoDefOf(loose, caliber);
         if (!player.getAbilities().instabuild) loose.shrink(1);
+        boolean wasEmpty = q.isEmpty();
         q.add(new GunState.Round(caliber, def.type(), def.id())); // packed last = fires last
         GunState.setQueue(mag, q);
-        GunState.tag(mag).putString("ammoId", caliber);
+        if (wasEmpty) GunState.tag(mag).putString("ammoId", caliber);
         GunState.tag(mag).putBoolean("checked", true);
         return true;
     }

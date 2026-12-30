@@ -82,7 +82,12 @@ public final class GunState {
         total = clampTotal(total);
         List<Round> out = new ArrayList<>(q.subList(0, Math.min(q.size(), MAX_QUEUE)));
         while (out.size() > total) out.remove(out.size() - 1);
-        while (out.size() < total) out.add(new Round(ammoId, AmmoType.FMJ, AmmoTypes.representative(ammoId, AmmoType.FMJ).id()));
+        if (out.size() < total) {
+            // pad with the ammoId's own named type when it has one
+            // (eft:556x45_warmage pads Warmageddon, not the FMJ representative)
+            AmmoTypes.AmmoDef pad = AmmoTypes.resolve(ammoId, null, AmmoType.FMJ);
+            while (out.size() < total) out.add(new Round(ammoId, pad.type(), pad.id()));
+        }
         return out;
     }
     // --- condition / heat / jam ---
@@ -107,8 +112,12 @@ public final class GunState {
     /** Grenade/rocket calibers never get bullet-head types or jams. */
     public static boolean isExplosiveCaliber(String ammoId) {
         if (ammoId == null) return false;
+        if (AmmoTypes.canonicalCaliber(ammoId).equals("40x46")) return true;
         String cal = ammoId.toLowerCase(java.util.Locale.ROOT);
-        return cal.contains("40mm") || cal.contains("grenade") || cal.contains("rocket");
+        return cal.contains("40mm") || cal.contains("grenade") || cal.contains("rocket")
+            || cal.contains("40x46") || cal.contains("eft_m382") || cal.contains("eft_m406")
+            || cal.contains("eft_m433") || cal.contains("eft_m576")
+            || cal.contains("mortar") || cal.contains("_rpg") || cal.contains("rpg_");
     }
     public static void initMagazine(ItemStack mag, String family, int capacity) {
         CompoundTag c = tag(mag); c.putString("family", family); c.putInt("capacity", Math.max(1, Math.min(MAX_QUEUE, capacity)));

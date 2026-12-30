@@ -1,0 +1,2777 @@
+{
+ "eft:127x54_sts130pt": {
+  "count": 10,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 15
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 6
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 4
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 4
+   }
+  ]
+ },
+ "eft:127x54_sts130pt2": {
+  "count": 10,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 20
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 8
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 3
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 3
+   }
+  ]
+ },
+ "eft:127x54_sts130vps": {
+  "count": 10,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 25
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 10
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 5
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 5
+   }
+  ]
+ },
+ "eft:127x55_ps12": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 10
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 3
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 2
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 1
+   }
+  ]
+ },
+ "eft:127x55_ps12a": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 8
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 2
+   }
+  ]
+ },
+ "eft:127x55_ps12b": {
+  "count": 15,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 20
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 8
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 8
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 4
+   }
+  ]
+ },
+ "eft:127x99_hp": {
+  "count": 5,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 15
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 3
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 1
+   }
+  ]
+ },
+ "eft:127x99_m21": {
+  "count": 5,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 15
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 3
+   },
+   {
+    "item": {
+     "tag": "forge:dusts/redstone"
+    },
+    "count": 3
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 2
+   }
+  ]
+ },
+ "eft:127x99_m33": {
+  "count": 5,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 20
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 3
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 5
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 2
+   }
+  ]
+ },
+ "eft:127x99_m903": {
+  "count": 5,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 30
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 3
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 8
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 3
+   }
+  ]
+ },
+ "eft:12g_50bmg": {
+  "count": 12,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 40
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 8
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 8
+   }
+  ]
+ },
+ "eft:12g_65": {
+  "count": 12,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 15
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 3
+   },
+   {
+    "item": {
+     "tag": "forge:nuggets/iron"
+    },
+    "count": 9
+   }
+  ]
+ },
+ "eft:12g_7": {
+  "count": 12,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 15
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 3
+   },
+   {
+    "item": {
+     "tag": "forge:nuggets/iron"
+    },
+    "count": 6
+   }
+  ]
+ },
+ "eft:12g_ap20": {
+  "count": 12,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 45
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 6
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 10
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 8
+   }
+  ]
+ },
+ "eft:12g_flechette": {
+  "count": 12,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 35
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 6
+   },
+   {
+    "item": {
+     "tag": "forge:nuggets/iron"
+    },
+    "count": 20
+   }
+  ]
+ },
+ "eft:12g_piranha": {
+  "count": 12,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 25
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 6
+   },
+   {
+    "item": {
+     "tag": "forge:nuggets/iron"
+    },
+    "count": 18
+   }
+  ]
+ },
+ "eft:12g_poleva3": {
+  "count": 12,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 35
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 5
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 6
+   }
+  ]
+ },
+ "eft:12g_rip": {
+  "count": 12,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 30
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 3
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 6
+   }
+  ]
+ },
+ "eft:2070_6u": {
+  "count": 25,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 20
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 3
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 5
+   }
+  ]
+ },
+ "eft:2070_75": {
+  "count": 25,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 10
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 2
+   },
+   {
+    "item": {
+     "tag": "forge:nuggets/iron"
+    },
+    "count": 3
+   }
+  ]
+ },
+ "eft:2070_flechette": {
+  "count": 25,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 16
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 4
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 2
+   }
+  ]
+ },
+ "eft:2070_tss": {
+  "count": 25,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 35
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 5
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 8
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 3
+   }
+  ]
+ },
+ "eft:22lr": {
+  "count": 30,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 5
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 1
+   }
+  ]
+ },
+ "eft:366_ap": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 25
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 5
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 2
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 1
+   }
+  ]
+ },
+ "eft:366_tkm_eko": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 15
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 3
+   }
+  ]
+ },
+ "eft:366_tkm_fmj": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 6
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 2
+   }
+  ]
+ },
+ "eft:366_tkm_shotshell": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 8
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 1
+   }
+  ]
+ },
+ "eft:45acp_ap": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 30
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 3
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 5
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 5
+   }
+  ]
+ },
+ "eft:45acp_fmj": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 15
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 1
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 3
+   }
+  ]
+ },
+ "eft:45acp_rip": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 25
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 5
+   }
+  ]
+ },
+ "eft:46x30_apsx": {
+  "count": 30,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 35
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 5
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 5
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 8
+   }
+  ]
+ },
+ "eft:46x30_asx": {
+  "count": 30,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 6
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 2
+   }
+  ]
+ },
+ "eft:46x30_fmjsx": {
+  "count": 30,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 20
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 2
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 2
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 4
+   }
+  ]
+ },
+ "eft:46x30_jspsx": {
+  "count": 30,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 15
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 1
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 3
+   }
+  ]
+ },
+ "eft:50ae_cs": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 45
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 10
+   }
+  ]
+ },
+ "eft:50ae_fmj": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 50
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 5
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 12
+   }
+  ]
+ },
+ "eft:50ae_jhp": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 35
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 8
+   }
+  ]
+ },
+ "eft:545x39_7n40": {
+  "count": 30,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 24
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 6
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 8
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 6
+   }
+  ]
+ },
+ "eft:545x39_bp": {
+  "count": 30,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 18
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 2
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 3
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 4
+   }
+  ]
+ },
+ "eft:545x39_bs": {
+  "count": 30,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 25
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 5
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 5
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 5
+   }
+  ]
+ },
+ "eft:545x39_bt": {
+  "count": 30,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 16
+   },
+   {
+    "item": {
+     "tag": "forge:dusts/redstone"
+    },
+    "count": 2
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 2
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 3
+   }
+  ]
+ },
+ "eft:545x39_fmj": {
+  "count": 30,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 14
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 3
+   }
+  ]
+ },
+ "eft:545x39_hp": {
+  "count": 30,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 3
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 1
+   }
+  ]
+ },
+ "eft:545x39_pp": {
+  "count": 30,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 14
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 1
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 3
+   }
+  ]
+ },
+ "eft:545x39_prs": {
+  "count": 30,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 2
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 1
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 1
+   }
+  ]
+ },
+ "eft:545x39_sp": {
+  "count": 30,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 4
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 1
+   }
+  ]
+ },
+ "eft:545x39_7n39": {
+  "count": 30,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 28
+   },
+   {
+    "item": {
+     "item": "minecraft:coal"
+    },
+    "count": 15
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 8
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 6
+   }
+  ]
+ },
+ "eft:545x39_t": {
+  "count": 30,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 2
+   },
+   {
+    "item": {
+     "tag": "forge:dusts/redstone"
+    },
+    "count": 1
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 1
+   }
+  ]
+ },
+ "eft:545x39_us": {
+  "count": 120,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 12
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 5
+   }
+  ]
+ },
+ "eft:556x45_fmj": {
+  "count": 30,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 6
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 2
+   }
+  ]
+ },
+ "eft:556x45_hp": {
+  "count": 30,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 4
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 1
+   }
+  ]
+ },
+ "eft:556x45_m855": {
+  "count": 30,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 15
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 1
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 3
+   }
+  ]
+ },
+ "eft:556x45_m855a1": {
+  "count": 30,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 25
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 2
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 3
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 4
+   }
+  ]
+ },
+ "eft:556x45_m856": {
+  "count": 30,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 2
+   },
+   {
+    "item": {
+     "tag": "forge:dusts/redstone"
+    },
+    "count": 1
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 1
+   }
+  ]
+ },
+ "eft:556x45_m856a1": {
+  "count": 30,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 18
+   },
+   {
+    "item": {
+     "tag": "forge:dusts/redstone"
+    },
+    "count": 2
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 2
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 3
+   }
+  ]
+ },
+ "eft:556x45_m995": {
+  "count": 30,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 25
+   },
+   {
+    "item": {
+     "item": "minecraft:coal"
+    },
+    "count": 12
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 6
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 6
+   }
+  ]
+ },
+ "eft:556x45_mk255": {
+  "count": 30,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 4
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 1
+   }
+  ]
+ },
+ "eft:556x45_sost": {
+  "count": 30,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 15
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 2
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 3
+   }
+  ]
+ },
+ "eft:556x45_ssaap": {
+  "count": 30,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 24
+   },
+   {
+    "item": {
+     "item": "minecraft:coal"
+    },
+    "count": 18
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 8
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 6
+   }
+  ]
+ },
+ "eft:556x45_warmage": {
+  "count": 30,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 3
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 1
+   }
+  ]
+ },
+ "eft:57x28_r37f": {
+  "count": 30,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 6
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 2
+   }
+  ]
+ },
+ "eft:57x28_ss190": {
+  "count": 30,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 20
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 2
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 3
+   }
+  ]
+ },
+ "eft:58x42_dbp10": {
+  "count": 50,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 25
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 3
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 4
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 4
+   }
+  ]
+ },
+ "eft:58x42_dbp191": {
+  "count": 50,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 15
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 2
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 2
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 4
+   }
+  ]
+ },
+ "eft:58x42_dbp87": {
+  "count": 50,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 8
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 1
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 4
+   }
+  ]
+ },
+ "eft:58x42_dvc12": {
+  "count": 50,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 20
+   },
+   {
+    "item": {
+     "item": "minecraft:coal"
+    },
+    "count": 12
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 6
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 6
+   }
+  ]
+ },
+ "eft:58x42_rrlp": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 3
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 1
+   }
+  ]
+ },
+ "eft:762x39_bp": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 32
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 3
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 2
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 2
+   }
+  ]
+ },
+ "eft:762x39_fmj": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 8
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 1
+   },
+   {
+    "item": {
+     "tag": "forge:nuggets/iron"
+    },
+    "count": 2
+   }
+  ]
+ },
+ "eft:762x39_hp": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 6
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 1
+   }
+  ]
+ },
+ "eft:762x39_maiap": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 40
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 3
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 3
+   },
+   {
+    "item": {
+     "item": "minecraft:coal"
+    },
+    "count": 8
+   }
+  ]
+ },
+ "eft:762x39_pp": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 25
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 2
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 1
+   }
+  ]
+ },
+ "eft:762x39_ps": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 20
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 2
+   },
+   {
+    "item": {
+     "tag": "forge:nuggets/iron"
+    },
+    "count": 3
+   }
+  ]
+ },
+ "eft:762x39_sp": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 8
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 1
+   }
+  ]
+ },
+ "eft:762x39_t45m": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 15
+   },
+   {
+    "item": {
+     "tag": "forge:dusts/redstone"
+    },
+    "count": 1
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 1
+   },
+   {
+    "item": {
+     "tag": "forge:nuggets/iron"
+    },
+    "count": 3
+   }
+  ]
+ },
+ "eft:762x39_us": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 10
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 1
+   },
+   {
+    "item": {
+     "tag": "forge:nuggets/iron"
+    },
+    "count": 1
+   }
+  ]
+ },
+ "eft:762x51_fmj": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 8
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 2
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 1
+   }
+  ]
+ },
+ "eft:762x51_m61": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 35
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 10
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 5
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 7
+   }
+  ]
+ },
+ "eft:762x51_m62": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 15
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 3
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 3
+   },
+   {
+    "item": {
+     "tag": "forge:dusts/redstone"
+    },
+    "count": 3
+   }
+  ]
+ },
+ "eft:762x51_m80": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 18
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 4
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 4
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 2
+   }
+  ]
+ },
+ "eft:762x51_m80a1": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 32
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 6
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 5
+   }
+  ]
+ },
+ "eft:762x51_m993": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 40
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 14
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 8
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 10
+   },
+   {
+    "item": {
+     "item": "minecraft:coal"
+    },
+    "count": 18
+   }
+  ]
+ },
+ "eft:762x51_sp": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 6
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 2
+   }
+  ]
+ },
+ "eft:762x51_un": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 5
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 2
+   }
+  ]
+ },
+ "eft:762x54r_7bt1": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 30
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 6
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 5
+   },
+   {
+    "item": {
+     "tag": "forge:dusts/redstone"
+    },
+    "count": 3
+   }
+  ]
+ },
+ "eft:762x54r_7n1": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 20
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 4
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 4
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 4
+   }
+  ]
+ },
+ "eft:762x54r_7n37": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 45
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 15
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 8
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 10
+   },
+   {
+    "item": {
+     "item": "minecraft:coal"
+    },
+    "count": 20
+   }
+  ]
+ },
+ "eft:762x54r_fmj": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 8
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 2
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 1
+   }
+  ]
+ },
+ "eft:762x54r_hpbt": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 6
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 2
+   }
+  ]
+ },
+ "eft:762x54r_lps": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 18
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 4
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 4
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 2
+   }
+  ]
+ },
+ "eft:762x54r_snb": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 40
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 10
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 6
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 8
+   }
+  ]
+ },
+ "eft:762x54r_t46m": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 15
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 3
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 3
+   },
+   {
+    "item": {
+     "tag": "forge:dusts/redstone"
+    },
+    "count": 3
+   }
+  ]
+ },
+ "eft:9x19_7n31": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 40
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 6
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 6
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 5
+   }
+  ]
+ },
+ "eft:9x19_ap63": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 28
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 3
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 4
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 3
+   }
+  ]
+ },
+ "eft:9x19_cci": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 5
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 1
+   }
+  ]
+ },
+ "eft:9x19_gt": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 6
+   },
+   {
+    "item": {
+     "tag": "forge:dusts/redstone"
+    },
+    "count": 1
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 1
+   }
+  ]
+ },
+ "eft:9x19_m882": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 10
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 2
+   }
+  ]
+ },
+ "eft:9x19_pso": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 4
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 1
+   }
+  ]
+ },
+ "eft:9x19_pst": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 20
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 2
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 2
+   }
+  ]
+ },
+ "eft:9x19_qm": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 20
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 1
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 3
+   }
+  ]
+ },
+ "eft:9x19_rip": {
+  "count": 20,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 20
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 3
+   }
+  ]
+ },
+ "eft:9x21_7n42": {
+  "count": 30,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 30
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 5
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 3
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 3
+   }
+  ]
+ },
+ "eft:9x21_7u4": {
+  "count": 30,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 12
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 3
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 1
+   }
+  ]
+ },
+ "eft:9x21_sp10": {
+  "count": 30,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 10
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 3
+   }
+  ]
+ },
+ "eft:9x21_sp11": {
+  "count": 30,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 8
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 2
+   }
+  ]
+ },
+ "eft:9x21_sp12": {
+  "count": 30,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 6
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 2
+   }
+  ]
+ },
+ "eft:9x21_sp13": {
+  "count": 30,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 20
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 3
+   },
+   {
+    "item": {
+     "tag": "forge:dusts/redstone"
+    },
+    "count": 2
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 2
+   }
+  ]
+ },
+ "eft:9x39_bp": {
+  "count": 40,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 25
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 3
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 6
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 4
+   }
+  ]
+ },
+ "eft:9x39_fmj": {
+  "count": 40,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 8
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 2
+   }
+  ]
+ },
+ "eft:9x39_pab9": {
+  "count": 40,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 18
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 1
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 3
+   }
+  ]
+ },
+ "eft:9x39_sp5": {
+  "count": 40,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 16
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 3
+   }
+  ]
+ },
+ "eft:9x39_sp6": {
+  "count": 40,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 20
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 1
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 2
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 4
+   }
+  ]
+ },
+ "eft:9x39_spp": {
+  "count": 40,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 16
+   },
+   {
+    "item": {
+     "tag": "forge:gems/lapis"
+    },
+    "count": 1
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 3
+   }
+  ]
+ },
+ "eft:eft_m382": {
+  "count": 1,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 1
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 2
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 2
+   }
+  ]
+ },
+ "eft:eft_m406": {
+  "count": 1,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 2
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 4
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 6
+   }
+  ]
+ },
+ "eft:eft_m433": {
+  "count": 1,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 8
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 5
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 3
+   }
+  ]
+ },
+ "eft:eft_m576": {
+  "count": 1,
+  "materials": [
+   {
+    "item": {
+     "tag": "forge:ingots/iron"
+    },
+    "count": 1
+   },
+   {
+    "item": {
+     "tag": "forge:gunpowder"
+    },
+    "count": 2
+   },
+   {
+    "item": {
+     "tag": "forge:ingots/copper"
+    },
+    "count": 4
+   }
+  ]
+ }
+}
