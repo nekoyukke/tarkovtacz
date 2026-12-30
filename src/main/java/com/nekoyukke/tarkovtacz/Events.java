@@ -1251,11 +1251,33 @@ public final class Events {
         try { player.hurt(pending.source(), Float.MAX_VALUE / 4); }
         finally { limbKillGuard = false; }
         if (player.isAlive()) {
-            // Totem (or another mod) saved them: vital parts back to 1 HP
-            // so the lethal state does not immediately re-trigger.
+            // Totem (or another mod) saved them. The totem event handler
+            // already applied the partial heal; only if the body is still
+            // lethal (another mod's save, no totem event) apply it here so
+            // the lethal state does not immediately re-trigger.
             BodyHealth after = BodyHealth.load(player);
-            after.restoreVitalFloor();
-            BodyHealth.save(player, after);
+            if (after.isLethal()) {
+                after.totemPartialHeal(Config.TOTEM_VITAL_HEAL_FRACTION.get(),
+                    Config.TOTEM_OTHER_HEAL_FRACTION.get());
+                BodyHealth.save(player, after);
+            }
+            syncStatus(player);
+        }
+    }
+    /** Totem of undying fired (vanilla lethal hit or limb-lethal kill):
+     *  partial limb heal only (v1.4.2) — vital parts to
+     *  totemVitalHealFraction of max, others to totemOtherHealFraction,
+     *  bleeding/fractures remain. Vanilla totem effects (1 HP, regen,
+     *  fire resistance, absorption) are untouched; the regen then heals
+     *  limbs gradually through the usual vanilla-healing sync. */
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onUseTotem(LivingUseTotemEvent e) {
+        if (!Config.ENABLE_LIMB_DAMAGE.get()) return;
+        if (!(e.getEntity() instanceof ServerPlayer player)) return;
+        BodyHealth body = BodyHealth.load(player);
+        if (body.totemPartialHeal(Config.TOTEM_VITAL_HEAL_FRACTION.get(),
+                Config.TOTEM_OTHER_HEAL_FRACTION.get())) {
+            BodyHealth.save(player, body);
             syncStatus(player);
         }
     }
@@ -1285,6 +1307,10 @@ public final class Events {
         if (effective <= 0) return;
         var source = e.getSource();
         String msgId = source.getMsgId();
+        // Poison / starvation are exactly vanilla (v1.4.2): poison stops
+        // at 1 HP, starvation at the difficulty floor. No limb effect at
+        // all, so parts can never black out or turn lethal from them.
+        if (BodyHealth.isVanillaOnlyDamage(msgId)) return;
         BodyHealth.DamageKind kind;
         if (source.is(net.minecraft.tags.DamageTypeTags.IS_FALL)) kind = BodyHealth.DamageKind.FALL;
         else if (source.is(net.minecraft.tags.DamageTypeTags.IS_EXPLOSION)) kind = BodyHealth.DamageKind.EXPLOSION;
@@ -1297,15 +1323,12 @@ public final class Events {
         float limbAmount = (float) (effective * Config.LIMB_DAMAGE_SCALE.get());
         BodyHealth.DamageResult r;
         if (kind == BodyHealth.DamageKind.OTHER) {
-            // Environment damage (fire, drown, starve, poison, suffocate)
-            // spreads over the whole body. Sources vanilla cannot kill
-            // with (poison; starvation below hard) and hits the player's
-            // vanilla HP survives keep vital parts at >= 1 HP.
-            boolean vanillaNonLethal = msgId.equals("poison")
-                || (msgId.equals("starve")
-                    && player.level().getDifficulty() != net.minecraft.world.Difficulty.HARD)
-                || player.getHealth() - effective > 0;
-            r = body.applyDamageSpread(limbAmount, vanillaNonLethal ? 1f : 0f);
+            // Environment damage (fire, drown, suffocate, wither; poison
+            // and starvation returned above) spreads over the whole body.
+            // Hits the player's vanilla HP survives keep vital parts
+            // at >= 1 HP.
+            boolean vanillaSurvives = player.getHealth() - effective > 0;
+            r = body.applyDamageSpread(limbAmount, vanillaSurvives ? 1f : 0f);
         } else {
             double relHeight = 0.65;
             var direct = source.getDirectEntity();

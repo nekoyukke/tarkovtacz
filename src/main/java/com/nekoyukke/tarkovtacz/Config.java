@@ -21,6 +21,7 @@ public final class Config {
     public static final ForgeConfigSpec.ConfigValue<List<? extends String>> WEIGHT_OVERRIDES, ATTACHMENT_SIZE_BONUS;
     public static final ForgeConfigSpec.IntValue CHEST_SEARCH_TICKS, CHEST_GRID_COLS;
     public static final ForgeConfigSpec.DoubleValue LIMB_DAMAGE_SCALE, BLEED_CHANCE, FRACTURE_CHANCE;
+    public static final ForgeConfigSpec.DoubleValue TOTEM_VITAL_HEAL_FRACTION, TOTEM_OTHER_HEAL_FRACTION;
     public static final ForgeConfigSpec.IntValue PAINKILLER_TICKS, MEDKIT_CHARGES;
     public static final ForgeConfigSpec.DoubleValue MEDKIT_HEAL;
     /** Client-only spec (tarkovtacz-client.toml). */
@@ -119,6 +120,10 @@ public final class Config {
         PAINKILLER_TICKS = b.defineInRange("painkillerTicks", 6000, 20, 72000);
         MEDKIT_CHARGES = b.defineInRange("medkitCharges", 8, 1, 100);
         MEDKIT_HEAL = b.comment("Limb HP restored per medkit use (most damaged part first).").defineInRange("medkitHeal", 45.0, 1, 440);
+        TOTEM_VITAL_HEAL_FRACTION = b.comment("Totem of undying: head/thorax are raised to at least this fraction of their max HP (partial heal, not full).")
+            .defineInRange("totemVitalHealFraction", 0.25, 0.01, 1.0);
+        TOTEM_OTHER_HEAL_FRACTION = b.comment("Totem of undying: other parts are raised to at least this fraction of their max HP. Bleeding/fractures remain.")
+            .defineInRange("totemOtherHealFraction", 0.10, 0, 1.0);
         b.pop(); b.push("equipAndSearch");
         ENABLE_EQUIP = b.comment("Chest rig / backpack can be worn (shift+right-click to equip, keys to open).").define("enableEquip", true);
         MAG_SEARCH_SCOPE = b.comment("Magazine reload search scope: inventory | containers | equipped | all")

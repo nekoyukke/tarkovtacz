@@ -130,11 +130,21 @@ public final class BodyHealth {
     }
 
     /**
-     * Whole-body damage (environment: fire, drowning, starvation, poison):
+     * Damage sources handled exactly as vanilla, with no limb effect at
+     * all (v1.4.2): poison stops at 1 HP and never kills, starvation
+     * stops at the difficulty floor (and kills on hard) — all through
+     * vanilla HP only, so parts never black out or turn lethal from them.
+     */
+    public static boolean isVanillaOnlyDamage(String msgId) {
+        return "poison".equals(msgId) || "starve".equals(msgId);
+    }
+
+    /**
+     * Whole-body damage (environment: fire, drowning, suffocation, wither):
      * distributed over all parts by max HP instead of concentrating on the
-     * thorax. vitalFloor > 0 keeps head/thorax at or above it, for damage
-     * sources that cannot kill in vanilla (poison, starvation above hard,
-     * or any hit the player's vanilla HP survives).
+     * thorax. vitalFloor > 0 keeps head/thorax at or above it, for hits
+     * the player's vanilla HP survives. Poison/starvation never reach
+     * here — see {@link #isVanillaOnlyDamage(String)}.
      */
     public DamageResult applyDamageSpread(float amount, float vitalFloor) {
         float amt = sanitizeAmount(amount);
@@ -159,11 +169,31 @@ public final class BodyHealth {
         return Math.max(0, amount - soak);
     }
 
-    /** Totem / config-disable rescue: vital parts back to at least 1 HP. */
+    /** Config-disable rescue: vital parts back to at least 1 HP. */
     public boolean restoreVitalFloor() {
         boolean changed = false;
         for (Part part : Part.values())
             if (part.isVital() && hp[part.ordinal()] < 1f) { hp[part.ordinal()] = 1f; changed = true; }
+        return changed;
+    }
+
+    /**
+     * Totem of undying rescue (v1.4.2): partial heal only, never full.
+     * Each part is raised to at least the given fraction of its max HP
+     * (vital parts use vitalFraction, the rest otherFraction); parts
+     * already above their floor are untouched. Bleeding and fractures
+     * remain. Vital parts always end at >= 1 HP so the lethal state
+     * cannot immediately re-trigger. Returns true if anything changed.
+     */
+    public boolean totemPartialHeal(double vitalFraction, double otherFraction) {
+        double vf = Double.isNaN(vitalFraction) ? 0.25 : Math.max(0, Math.min(1, vitalFraction));
+        double of = Double.isNaN(otherFraction) ? 0.10 : Math.max(0, Math.min(1, otherFraction));
+        boolean changed = false;
+        for (Part part : Part.values()) {
+            float floor = (float) (part.maxHp * (part.isVital() ? vf : of));
+            if (part.isVital()) floor = Math.max(1f, floor);
+            if (hp[part.ordinal()] < floor) { hp[part.ordinal()] = floor; changed = true; }
+        }
         return changed;
     }
 

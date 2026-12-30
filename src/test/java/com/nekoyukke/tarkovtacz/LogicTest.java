@@ -868,9 +868,50 @@ class LogicTest {
             if (BodyHealth.estimatePart(0.9, BodyHealth.DamageKind.MELEE, rng) == BodyHealth.Part.HEAD) head++;
         assertTrue(head > total * 0.04 && head < total * 0.20, "head=" + head);
     }
+    @Test void poisonAndStarveAreVanillaOnly() {
+        // v1.4.2: exactly vanilla, no limb effect (Events returns early).
+        assertTrue(BodyHealth.isVanillaOnlyDamage("poison"));
+        assertTrue(BodyHealth.isVanillaOnlyDamage("starve"));
+        assertFalse(BodyHealth.isVanillaOnlyDamage("wither"));
+        assertFalse(BodyHealth.isVanillaOnlyDamage("onFire"));
+        assertFalse(BodyHealth.isVanillaOnlyDamage("drown"));
+        assertFalse(BodyHealth.isVanillaOnlyDamage(null));
+    }
+    @Test void totemPartialHealDefaults() {
+        BodyHealth body = new BodyHealth();
+        body.applyDamage(BodyHealth.Part.HEAD, 35f);   // blacked, lethal
+        body.applyDamage(BodyHealth.Part.THORAX, 80f); // 5 left
+        body.applyDamage(BodyHealth.Part.LEG_L, 65f);  // blacked limb
+        body.setBleeding(BodyHealth.Part.THORAX, true);
+        assertTrue(body.isLethal());
+        assertTrue(body.totemPartialHeal(0.25, 0.10));
+        assertFalse(body.isLethal());
+        assertEquals(35f * 0.25f, body.hp(BodyHealth.Part.HEAD), 0.01);   // 8.75
+        assertEquals(85f * 0.25f, body.hp(BodyHealth.Part.THORAX), 0.01); // 21.25
+        assertEquals(65f * 0.10f, body.hp(BodyHealth.Part.LEG_L), 0.01);  // 6.5, blacked lifted
+        assertEquals(70f, body.hp(BodyHealth.Part.STOMACH), 0.01);        // above floor: untouched
+        assertTrue(body.isBleeding(BodyHealth.Part.THORAX));              // bleeding remains
+        assertTrue(body.isFractured(BodyHealth.Part.LEG_L));              // fracture remains
+        assertTrue(body.totalHp() < BodyHealth.maxTotalHp());             // never full heal
+    }
+    @Test void totemPartialHealClampsAndNeverLethal() {
+        BodyHealth body = new BodyHealth();
+        body.applyDamage(BodyHealth.Part.HEAD, 35f);
+        body.totemPartialHeal(0, 0); // zero fractions still rescue vitals to 1
+        assertEquals(1f, body.hp(BodyHealth.Part.HEAD), 0.01);
+        assertFalse(body.isLethal());
+        BodyHealth nan = new BodyHealth();
+        nan.applyDamage(BodyHealth.Part.THORAX, 85f);
+        nan.totemPartialHeal(Double.NaN, Double.NaN); // defaults 0.25 / 0.10
+        assertEquals(85f * 0.25f, nan.hp(BodyHealth.Part.THORAX), 0.01);
+        BodyHealth over = new BodyHealth();
+        over.applyDamage(BodyHealth.Part.ARM_L, 30f);
+        over.totemPartialHeal(5, 5); // clamped to 1.0 = full, only if configured so
+        assertEquals(440f, over.totalHp(), 0.01);
+    }
     @Test void environmentSpreadAndVitalFloor() {
         BodyHealth body = new BodyHealth();
-        var r = body.applyDamageSpread(440f, 1f); // poison-scale: cannot kill
+        var r = body.applyDamageSpread(440f, 1f); // survived hit: cannot kill
         assertFalse(r.lethal());
         assertTrue(body.hp(BodyHealth.Part.HEAD) >= 1f);
         assertTrue(body.hp(BodyHealth.Part.THORAX) >= 1f);
