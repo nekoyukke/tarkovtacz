@@ -1,0 +1,191 @@
+{
+  "_comment": "Grid footprints [width, height] for every item category. Written to config/tarkovtacz/item_sizes.json on first run; edit that file, not this bundled default. Code only fixes the lookup order (sizeOverrides config > profile grid > this table > fallback) and safety clamps. Reload with /tarkovtacz ammo reload (server config is synced to clients). Per-item exceptions still go in the sizeOverrides list of tarkovtacz-server.toml.",
+  "ammo": [
+    1,
+    1
+  ],
+  "armorSlots": {
+    "chest": [
+      3,
+      3
+    ],
+    "default": [
+      2,
+      2
+    ],
+    "head": [
+      2,
+      2
+    ],
+    "legs": [
+      2,
+      3
+    ]
+  },
+  "attachmentTypes": {
+    "default": [
+      1,
+      1
+    ],
+    "extended_mag": [
+      2,
+      1
+    ],
+    "scope": [
+      2,
+      1
+    ],
+    "stock": [
+      2,
+      1
+    ]
+  },
+  "containers": {
+    "backpack": [
+      10,
+      7
+    ],
+    "chest_rig": [
+      8,
+      4
+    ],
+    "secure_pouch": [
+      4,
+      3
+    ]
+  },
+  "fallback": [
+    1,
+    1
+  ],
+  "gunTypes": {
+    "default": [
+      4,
+      2
+    ],
+    "dmr": [
+      5,
+      2
+    ],
+    "mg": [
+      6,
+      3
+    ],
+    "pistol": [
+      2,
+      1
+    ],
+    "rifle": [
+      5,
+      2
+    ],
+    "rpg": [
+      6,
+      3
+    ],
+    "shotgun": [
+      5,
+      2
+    ],
+    "smg": [
+      3,
+      2
+    ],
+    "sniper": [
+      6,
+      2
+    ]
+  },
+  "itemClasses": {
+    "axe": [
+      1,
+      3
+    ],
+    "block": [
+      1,
+      1
+    ],
+    "bow": [
+      2,
+      3
+    ],
+    "crossbow": [
+      2,
+      3
+    ],
+    "hoe": [
+      1,
+      3
+    ],
+    "pickaxe": [
+      1,
+      3
+    ],
+    "shield": [
+      2,
+      3
+    ],
+    "shovel": [
+      1,
+      3
+    ],
+    "sword": [
+      1,
+      3
+    ],
+    "trident": [
+      1,
+      3
+    ]
+  },
+  "magazine": {
+    "default": [
+      1,
+      2
+    ],
+    "smallFamilies": [
+      "glock",
+      "m1911",
+      "usp",
+      "deagle"
+    ],
+    "smallFamilySize": [
+      1,
+      1
+    ],
+    "thresholds": [
+      {
+        "minCapacity": 75,
+        "size": [
+          2,
+          2
+        ]
+      },
+      {
+        "minCapacity": 60,
+        "size": [
+          1,
+          3
+        ]
+      },
+      {
+        "minCapacity": 40,
+        "size": [
+          1,
+          2
+        ]
+      }
+    ]
+  },
+  "nameKeywords": {
+    "backpack": [
+      4,
+      4
+    ],
+    "rucksack": [
+      4,
+      4
+    ]
+  },
+  "version": 1
+}

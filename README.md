@@ -2,6 +2,17 @@
 
 Minecraft **1.20.1 / Forge** 用MOD。TaCZ とそのガンパック（[TaCZ] Tacz from Tarkov gunpack + TacZ:Arcana を含む）を**上から制御するレイヤー**として、タルコフ式グリッド・マガジン・弾頭種別・ジャム・重量・部位ダメージ・チェストサーチ・装着コンテナを追加します。
 
+## 設計原則: 基本ルール以外は config
+
+コード側で固定するのは基本ルール（判定手順・優先順位・フォールバック・安全上限）だけで、数値・表・対応関係は config に出します。デフォルト表は初回起動時に config ファイルとして書き出され、編集すれば挙動が変わります。config が壊れている場合のみ安全なフォールバック（マガジン名は「ファミリー 容量」、アイテムサイズは1x1等）で動き、クラッシュしません。
+
+- 弾種定義: `config/tarkovtacz/ammo_types.json`
+- マガジン名・ファミリー（所属）ラベル: `config/tarkovtacz/magazine_names.json`（v1.5.4）
+- アイテムサイズ表・コンテナ寸法: `config/tarkovtacz/item_sizes.json`（v1.5.4）
+- 個別上書き・プロファイル・アタッチメント幅ボーナス等: `serverconfig/tarkovtacz-server.toml` の `sizeOverrides` / `profiles` / `attachmentSizeBonus` 等
+
+JSON系3表はサーバー側が正で、ログイン時と `/tarkovtacz ammo reload` 実行時にクライアントへ同期されます。
+
 ## 競合回避の設計
 
 - 独自 modid `tarkovtacz` の名前空間だけを使います。ガンパックのファイル・ID・アセットは書き換えません。
@@ -15,13 +26,13 @@ Minecraft **1.20.1 / Forge** 用MOD。TaCZ とそのガンパック（[TaCZ] Tac
 
 1. Forge 1.20.1、TaCZ 1.2.0 以上（必須）。
 2. 本MODの jar を `mods` に入れる。Arcana / Tarkov ガンパックは任意で併用可。**Arcana（modid `taczexpands`）を使う場合は Kotlin for Forge 4.12 以上も必須**です（無いと Arcana が起動失敗します。実サーバーで確認済み）。Tarkov ガンパック zip はゲームディレクトリの `tacz/` フォルダに入れます。
-3. サーバーconfigはワールド配下の `serverconfig/tarkovtacz-server.toml`（サーバーconfigとしてクライアントへ同期されます）。弾種定義は `config/tarkovtacz/ammo_types.json` です（旧 `ammo_variants.json` は自動移行）。
+3. サーバーconfigはワールド配下の `serverconfig/tarkovtacz-server.toml`（サーバーconfigとしてクライアントへ同期されます）。弾種定義は `config/tarkovtacz/ammo_types.json`、マガジン名は `config/tarkovtacz/magazine_names.json`、アイテムサイズ表は `config/tarkovtacz/item_sizes.json` です（旧 `ammo_variants.json` は自動移行）。
 
 ## 機能
 
 ### 1. タルコフ式グリッド（マス数）
-- コンテナ3種: チェストリグ 8x4、バックパック 10x7、セキュアポーチ 4x3（死亡時保持、config切替可）。右クリックで開く。レシピ・クリエイティブタブあり。
-- アイテムごとに w×h フットプリント。TaCZ銃は銃種別（拳銃2x1、SMG3x2、ライフル/散弾/DMR5x2、狙撃6x2、MG/RPG6x3）、弾1x1、アタッチメント1x1〜2x1、マガジンは容量で段階（30連1x2、60連1x3、ドラム75+ 2x2、拳銃系1x1）、防具・剣（1x3）等バニラはヒューリスティック、デフォルト1x1。
+- コンテナ3種: チェストリグ 8x4、バックパック 10x7、セキュアポーチ 4x3（死亡時保持、config切替可）。寸法は `config/tarkovtacz/item_sizes.json` の `containers` で変更可。右クリックで開く。レシピ・クリエイティブタブあり。
+- アイテムごとに w×h フットプリント。寸法表は全部 `config/tarkovtacz/item_sizes.json`（銃種別・アタッチメント種別・マガジン容量閾値と小型ファミリー・防具スロット・バニラ道具クラス・名前キーワード・フォールバック）。デフォルトは従来通り（拳銃2x1、SMG3x2、ライフル/散弾/DMR5x2、狙撃6x2、MG/RPG6x3、弾1x1、マガジン30連1x2・60連1x3・ドラム75+ 2x2・拳銃系1x1、剣1x3、デフォルト1x1）。
 - 操作: クリックで配置/取得、**Rキーで回転**、配置可否ハイライト、Shiftクリックで自動配置/取り出し、同じアイテムへのマージ、入れ替え。コンテナの入れ子禁止。サーバー権威で検証します。
 - サイズ上書き: config `sizeOverrides` に `minecraft:stick=1x2` / `gun:tacz:ak47=5x2` 形式。
 - アタッチメント装着で銃が長くなります（v1.4.0、後述6）。右クリックでの半分取得/1個配置は未実装。
@@ -35,7 +46,8 @@ Minecraft **1.20.1 / Forge** 用MOD。TaCZ とそのガンパック（[TaCZ] Tac
 - 弾込め: マガジン右クリック長押しで1発ずつ（所要tickはconfig）、Shift+右クリックで弾抜き。ツールチップに口径・装填数・先頭弾種。
 - マガジンチェック: 未チェック時は装填数が概数（1/3、1/2等）表示。**Yキー**でチェック開始、約1秒後に正確表示になります。発射すると未チェックに戻ります。TaCZ標準HUDの正確な残弾表示は、v1.3.2からデフォルトで非表示にします（クライアントconfig `config/tarkovtacz-client.toml` の `hideTaczGunHud=true`）。TaCZの銃HUDオーバーレイ（`tacz:tac_gun_hud_overlay`、正確な現在/所持残弾・銃アイコン・射撃モードアイコン）だけを `RenderGuiOverlayEvent.Pre` でキャンセルし、照準・ヒートバー・キル数・インタラクト表示は別オーバーレイなので残ります。射撃モードは本MODのHUDに文字で表示します。`false` にするとTaCZ表示に戻ります（TaCZ自身のクライアント設定 `render.GunHUDEnable` は書き換えません）。
 - 薬室+1: キュー先頭が薬室弾。タクティカルリロードでは薬室弾を保持したままマガジン交換し、残弾表示は「マガジン内＋薬室1」を含む総数、キュー長＝総数です。
-- **見た目（v1.5.3）**: マガジンと空マガジン枠はデフォルトで2Dドット絵テクスチャ（`magazine.png` / `blank_magazine.png`、ピクセルマップ方式で `tools/generate_textures.py` から再生成可能）です。v1.5.1〜v1.5.2の自作3Dレンダラーは残してありますがデフォルトOFFで、クライアントconfig `config/tarkovtacz-client.toml` の `renderMagazine3dOptIn=true` で有効化した場合のみ3D描画になります（旧キー `renderMagazine3d` は無視されるので、既存環境でも2Dに戻ります）。3D有効時はファミリー/容量で形状が変わり、給弾口の弾・空表示・残量ストリップ（チェック尊重）等が表示されます。
+- **名前（v1.5.4）**: アイテム名自体がファミリー×容量の実在名になります（例: STANAG 60連 = SureFire MAG5-60、AK-74 60連 = 6L31、STANAG 30連 = PMAG GEN M3）。名前表・ファミリー（所属）ラベル・フォールバック書式は全部 `config/tarkovtacz/magazine_names.json` 由来で、コード内ハードコードはありません。表に無い組み合わせは `fallbackFormat`（デフォルト `{label} {capacity}連マガジン`）。装填数は名前に含めません（マガジンチェック仕様維持）。金床のカスタム名が優先されます。既存マガジンは表示名だけ変わり、NBTは無変更です。
+- **見た目（v1.5.3、空枠はv1.5.4で修正）**: 空マガジン枠はマガジンと同色・同形で、上部の黄色（弾）だけが無い形です。 マガジンと空マガジン枠はデフォルトで2Dドット絵テクスチャ（`magazine.png` / `blank_magazine.png`、ピクセルマップ方式で `tools/generate_textures.py` から再生成可能）です。v1.5.1〜v1.5.2の自作3Dレンダラーは残してありますがデフォルトOFFで、クライアントconfig `config/tarkovtacz-client.toml` の `renderMagazine3dOptIn=true` で有効化した場合のみ3D描画になります（旧キー `renderMagazine3d` は無視されるので、既存環境でも2Dに戻ります）。3D有効時はファミリー/容量で形状が変わり、給弾口の弾・空表示・残量ストリップ（チェック尊重）等が表示されます。
   - 3D表示について（実物調査の結論）: TaCZ本体の拡張マガジンアタッチメントには3Dモデルが無く、Tarkovガンパック側も参照可能なマガジンモデルが無いため、3D有効時の形状は自作です。詳細はv1.5.2の検証記録を参照。
 - 容量: 標準/40/60/ドラム（75〜100、ファミリー上限あり）。標準容量は銃データの `extended_mag_ammo_amount[0]` が base より大きければそちらを使います（Tarkov ガンパックは base=10発の短マガジン前提の銃が21丁あるため）。初回支給マガジン・バラ弾フォールバック上限もこの標準容量基準です。空マガジン＋素材のクラフトで大容量化（装填済みは不可）。60連以上はリロード時間と給弾不良率に不利補正。
 - **TaCZの拡張マガジンアタッチメントは無効化**（デフォルトON、config切替可）: 装着しても容量は増えず、容量はマガジンアイテム側だけで決まります。内蔵式で上限を超えた分はリロード完了時に返却されます。既存ワールドの装着済み拡張マガジンは死にアイテムになります。
@@ -149,7 +161,9 @@ JDK 17 と Gradle 8.8 で `gradle build`（TaCZ 1.2.0-hotfix2 を Modrinth Maven
 ## ライセンス
 MIT License（[LICENSE](LICENSE)）。TaCZ 本体・ガンパックの権利は各権利者に帰属します。
 
-## 検証状況（2026-12-30、v1.5.3）
+## 検証状況（2026-12-31、v1.5.4）
+
+- v1.5.4: 空マガジン枠テクスチャをマガジンと同色・同形で上部の黄色だけ無い形に修正（差分は上部6ピクセルのみ、`magazine.png` は無変更）。マガジン名をファミリー×容量の実在名にし、名前表・所属ラベル・フォールバック書式を `config/tarkovtacz/magazine_names.json` へ移行（37ファミリー・85名、サーバー同期、壊れたconfigは「ファミリー 容量」フォールバック）。アイテムサイズ監査の結果、個別上書き（`sizeOverrides`）・プロファイルgrid・アタッチメント幅ボーナスは従来からconfig化済みだったが、デフォルト寸法表（銃種別・アタッチメント種別・マガジン閾値/小型ファミリー・防具・道具・名前キーワード）とコンテナ寸法がコード固定だったため `config/tarkovtacz/item_sizes.json` へ移行（デフォルト値は現行通り、サーバー同期、壊れたconfigは1x1・コンテナは登録デフォルト）。通信プロトコルVERSION 7（クライアント/サーバー両方更新必須）。単体テスト77件全パス（名前表・サイズ表のconfig由来/編集反映/破損フォールバック追加）。実物併用サーバー（TaCZ+Arcana 1.4.2+Kotlin+Tarkovガンパックv1.6、online-mode=false/127.0.0.1、config削除状態から起動）Done到達・inspect応答（guns=121、eft=51、arcana=true）・`ammo reload` で名前37ファミリーとサイズ表の再読込確認・config2ファイルの自動生成確認（ERRORはYggdrasil鍵取得失敗と旧ワールド未知アイテム通知のみ）。再マップ漏れチェック実施（SRGメンバー参照632件、v1.5.3比で新規の非SRG参照なし、108クラス全てcom.nekoyukke配下）。クライアント実機での名前表示・テクスチャ・GUIは未検証。
 
 - v1.5.3: マガジン表示をデフォルトで2Dドット絵テクスチャに戻した（既存テクスチャは無変更）。自作3Dレンダラーはクライアントconfig `renderMagazine3dOptIn=true` のオプトインに変更し、旧キー `renderMagazine3d` は無視されるため既存環境でも2Dに戻る。単体テスト73件全パス。実物併用サーバー（TaCZ+Arcana 1.4.2+Kotlin+Tarkovガンパックv1.6、online-mode=false/127.0.0.1）Done到達・inspect応答（guns=121、eft=51、arcana=true、ERRORはYggdrasil鍵取得失敗と旧ワールド未知アイテム通知のみ）。再マップ漏れチェック実施（SRGメンバー参照625件、v1.5.2比で新規の非SRG参照なし、101クラス全てcom.nekoyukke配下）。クライアント実機での2D表示は未検証。
 - v1.5.2: マガジン3D表示の質感改善（付属モデル参照は実物調査で不可と確定し自作を継続。理由は機能2の見た目欄）。背骨カーブを直線部比率付きにし（STANAG=上半分直線＋下半分湾曲、AK=付け根から強湾曲、MP5/拳銃=ほぼ直線）、給弾口のリップ爪、ウィットネスホール列、ベースプレート容量帯（40タン/60アンバー/ドラム錆赤）、拳銃ベースパッド、ドラム円形化（弦スライス＋ハブ＋給弾タワー）、G36/AUG/P90の広い残量ウィンドウ、弾のリム・肩と薬莢色分け（AK系=緑ラッカー鋼、NATO系=真鍮）、フォロワー色分け（橙/鋼）を追加。残量ストリップ/ホールのチェック尊重仕様（未チェックは概算段階のみ）は維持。見本画像 `magazine-preview.png` を再生成（オフライン描画）。単体テスト73件全パス（背骨・容量帯・色分けのテスト追加）。専用サーバー（Forge+TaCZ、guns=70）・実物併用サーバー（+Arcana 1.4.2+Kotlin+Tarkovガンパックv1.6、guns=121、eft=51、arcana=true）ともDone到達・inspect応答確認（ERRORはYggdrasil鍵取得失敗と旧ワールドの未知アイテム通知のみ）。再マップ漏れチェック実施（SRGメンバー参照625件、v1.5.1比で新規の非SRG参照なし、101クラス全てcom.nekoyukke配下）。レシピJSON321件全件パース。3Dマガジンの見た目・GUI・実プレイ挙動は実機未検証。

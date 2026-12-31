@@ -169,7 +169,7 @@ public final class MagSearch {
     /** GridStore.sanitize with eject-to-player; true when NBT changed. */
     static boolean sanitizeContainer(ServerPlayer player, ItemStack container) {
         if (!(container.getItem() instanceof ContainerItem ci) || ci.secure) return false;
-        boolean changed = GridStore.sanitize(container, ci.cols, ci.rows, stack -> {
+        boolean changed = GridStore.sanitize(container, ci.cols(), ci.rows(), stack -> {
             if (!player.getInventory().add(stack) && !stack.isEmpty()) player.drop(stack, false);
         });
         if (changed) player.getInventory().setChanged();
@@ -311,7 +311,7 @@ public final class MagSearch {
                 if (PlayerData.slotOf(container) != slot) continue;
                 ContainerItem ci = (ContainerItem) container.getItem();
                 sanitizeContainer(player, container);
-                int leftover = GridStore.insert(container, ci.cols, ci.rows, mag);
+                int leftover = GridStore.insert(container, ci.cols(), ci.rows(), mag);
                 if (leftover >= mag.getCount()) continue; // nothing inserted: discard copy
                 if (!PlayerData.set(player, slot, container)) continue; // cannot persist: try next
                 if (leftover == 0) return slot == PlayerData.EquipSlot.RIG
@@ -327,7 +327,7 @@ public final class MagSearch {
                     if (PlayerData.slotOf(container) != kind) continue;
                     ContainerItem ci = (ContainerItem) container.getItem();
                     sanitizeContainer(player, container);
-                    int leftover = GridStore.insert(container, ci.cols, ci.rows, mag);
+                    int leftover = GridStore.insert(container, ci.cols(), ci.rows(), mag);
                     if (leftover >= mag.getCount()) continue;
                     player.getInventory().setChanged();
                     if (leftover == 0) return ReturnResult.CARRIED_CONTAINER;
@@ -391,9 +391,9 @@ public final class MagSearch {
         // Judge against the repaired layout (grown guns re-placed) without
         // mutating anything: this is a read-only pre-check.
         List<GridMath.Rect> repaired = new ArrayList<>();
-        for (GridMath.Rect r : GridMath.repair(ci.cols, ci.rows, GridStore.rects(placements)))
+        for (GridMath.Rect r : GridMath.repair(ci.cols(), ci.rows(), GridStore.rects(placements)))
             if (r != null) repaired.add(r);
         int[] size = ItemSizes.sizeOf(mag);
-        return GridMath.findSpot(ci.cols, ci.rows, repaired, size[0], size[1]) != null;
+        return GridMath.findSpot(ci.cols(), ci.rows(), repaired, size[0], size[1]) != null;
     }
 }

@@ -10,7 +10,7 @@ import net.minecraftforge.network.*;
 import net.minecraftforge.network.simple.SimpleChannel;
 
 public final class Net {
-    private static final String VERSION = "6";
+    private static final String VERSION = "7";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
         new ResourceLocation(TarkovTacz.MODID, "main"), () -> VERSION, VERSION::equals, VERSION::equals);
     private Net() {}
@@ -24,11 +24,33 @@ public final class Net {
         CHANNEL.registerMessage(id++, ChestClick.class, ChestClick::encode, ChestClick::decode, ChestClick::handle);
         CHANNEL.registerMessage(id++, EquipAction.class, EquipAction::encode, EquipAction::decode, EquipAction::handle);
         CHANNEL.registerMessage(id++, StatusSync.class, StatusSync::encode, StatusSync::decode, StatusSync::handle);
+        CHANNEL.registerMessage(id++, MagazineNamesSync.class, MagazineNamesSync::encode, MagazineNamesSync::decode, MagazineNamesSync::handle);
+        CHANNEL.registerMessage(id++, ItemSizesSync.class, ItemSizesSync::encode, ItemSizesSync::decode, ItemSizesSync::handle);
     }
     public static void sendTypes(ServerPlayer p, String json) {
         if (json == null || json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
                 > com.nekoyukke.tarkovtacz.gun.AmmoTypes.MAX_JSON_BYTES) return;
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> p), new AmmoTypesSync(json));
+    }
+    public static void sendMagazineNames(ServerPlayer p, String json) {
+        if (json == null || json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+                > com.nekoyukke.tarkovtacz.gun.MagazineNames.MAX_JSON_BYTES) return;
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> p), new MagazineNamesSync(json));
+    }
+    public static void broadcastMagazineNames(String json) {
+        if (json == null || json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+                > com.nekoyukke.tarkovtacz.gun.MagazineNames.MAX_JSON_BYTES) return;
+        CHANNEL.send(PacketDistributor.ALL.noArg(), new MagazineNamesSync(json));
+    }
+    public static void sendItemSizes(ServerPlayer p, String json) {
+        if (json == null || json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+                > com.nekoyukke.tarkovtacz.grid.ItemSizeConfig.MAX_JSON_BYTES) return;
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> p), new ItemSizesSync(json));
+    }
+    public static void broadcastItemSizes(String json) {
+        if (json == null || json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+                > com.nekoyukke.tarkovtacz.grid.ItemSizeConfig.MAX_JSON_BYTES) return;
+        CHANNEL.send(PacketDistributor.ALL.noArg(), new ItemSizesSync(json));
     }
     public static void broadcastTypes(String json) {
         if (json == null || json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
@@ -86,6 +108,30 @@ public final class Net {
             ctx.get().enqueueWork(() -> {
                 if (ctx.get().getDirection() == NetworkDirection.PLAY_TO_CLIENT)
                     com.nekoyukke.tarkovtacz.gun.AmmoTypes.applyServerJson(m.json());
+            });
+            ctx.get().setPacketHandled(true);
+        }
+    }
+    /** Server magazine_names.json, so item names match the server config. */
+    public record MagazineNamesSync(String json) {
+        void encode(FriendlyByteBuf b) { b.writeUtf(json, 262144); }
+        static MagazineNamesSync decode(FriendlyByteBuf b) { return new MagazineNamesSync(b.readUtf(262144)); }
+        static void handle(MagazineNamesSync m, java.util.function.Supplier<NetworkEvent.Context> ctx) {
+            ctx.get().enqueueWork(() -> {
+                if (ctx.get().getDirection() == NetworkDirection.PLAY_TO_CLIENT)
+                    com.nekoyukke.tarkovtacz.gun.MagazineNames.applyServerJson(m.json());
+            });
+            ctx.get().setPacketHandled(true);
+        }
+    }
+    /** Server item_sizes.json, so grid footprints match the server config. */
+    public record ItemSizesSync(String json) {
+        void encode(FriendlyByteBuf b) { b.writeUtf(json, 262144); }
+        static ItemSizesSync decode(FriendlyByteBuf b) { return new ItemSizesSync(b.readUtf(262144)); }
+        static void handle(ItemSizesSync m, java.util.function.Supplier<NetworkEvent.Context> ctx) {
+            ctx.get().enqueueWork(() -> {
+                if (ctx.get().getDirection() == NetworkDirection.PLAY_TO_CLIENT)
+                    com.nekoyukke.tarkovtacz.grid.ItemSizeConfig.applyServerJson(m.json());
             });
             ctx.get().setPacketHandled(true);
         }

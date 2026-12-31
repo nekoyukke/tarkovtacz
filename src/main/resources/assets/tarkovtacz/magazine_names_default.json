@@ -1,0 +1,277 @@
+{
+  "_comment": "Magazine display names by family (magwell) and capacity. Written to config/tarkovtacz/magazine_names.json on first run; edit that file, not this bundled default. Code only looks names up: exact family+capacity name first, otherwise fallbackFormat with the family label. Delete a name or a whole family to fall back. Reload with /tarkovtacz ammo reload (server config is synced to clients).",
+  "fallbackFormat": "{label} {capacity}連マガジン",
+  "families": {
+    "ak50": {
+      "label": "AK-50 .50 BMG",
+      "names": {
+        "10": "AK-50 10連マガジン"
+      }
+    },
+    "ak545": {
+      "label": "AK-74 5.45x39",
+      "names": {
+        "10": "Saiga 545 10連マガジン",
+        "20": "Delta-Tek Saiga 545 20連マガジン",
+        "30": "AK-74 6L23 30連マガジン",
+        "45": "AK-74 6L26 45連マガジン",
+        "60": "AK-74 6L31 60連マガジン",
+        "95": "RPK-16 95連ドラムマガジン"
+      }
+    },
+    "ak556": {
+      "label": "AK-101 5.56x45",
+      "names": {
+        "30": "AK-101 6L29 30連マガジン"
+      }
+    },
+    "ak762": {
+      "label": "AK 7.62x39",
+      "names": {
+        "30": "AK 6L10 30連マガジン",
+        "40": "AK Hexagon 40連マガジン",
+        "50": "AK X-47 50連ドラムマガジン",
+        "75": "AK 75連ドラムマガジン"
+      }
+    },
+    "ash12": {
+      "label": "ASh-12 12.7x55",
+      "names": {
+        "10": "ASh-12 10連マガジン",
+        "20": "ASh-12 20連マガジン"
+      }
+    },
+    "aug": {
+      "label": "Steyr AUG 5.56x45",
+      "names": {
+        "30": "Steyr AUG 30連マガジン",
+        "42": "Steyr AUG 42連マガジン"
+      }
+    },
+    "deagle": {
+      "label": "Desert Eagle .50 AE",
+      "names": {
+        "7": "Desert Eagle 7連マガジン"
+      }
+    },
+    "fal": {
+      "label": "FAL 7.62x51",
+      "names": {
+        "20": "SA-58/FAL 20連マガジン",
+        "30": "FAL 30連マガジン"
+      }
+    },
+    "famas": {
+      "label": "FAMAS 5.56x45",
+      "names": {
+        "25": "FAMAS 25連マガジン",
+        "30": "FAMAS 30連マガジン"
+      }
+    },
+    "fn57": {
+      "label": "FN Five-seveN 5.7x28",
+      "names": {
+        "20": "FN Five-seveN 20連マガジン",
+        "30": "FN Five-seveN 30連マガジン"
+      }
+    },
+    "g3": {
+      "label": "HK G3 7.62x51",
+      "names": {
+        "20": "HK G3 20連マガジン",
+        "30": "HK G3 30連マガジン"
+      }
+    },
+    "g36": {
+      "label": "HK G36 5.56x45",
+      "names": {
+        "100": "HK G36 Beta C-Mag 100連ドラムマガジン",
+        "30": "HK G36 30連マガジン"
+      }
+    },
+    "glock": {
+      "label": "Glock 9x19",
+      "names": {
+        "17": "Glock 17連マガジン",
+        "19": "Glock 19連マガジン",
+        "21": "Glock PMAG GL9 21連マガジン",
+        "33": "Glock \"Big Stick\" 33連マガジン",
+        "50": "Glock SGM Tactical 50連ドラムマガジン"
+      }
+    },
+    "m1911": {
+      "label": "M1911A1 .45 ACP",
+      "names": {
+        "11": "M1911A1 Mec-Gar 11連マガジン",
+        "7": "M1911A1 7連マガジン"
+      }
+    },
+    "mp443": {
+      "label": "MP-443 Grach 9x19",
+      "names": {
+        "17": "MP-443 Grach 17連マガジン",
+        "18": "MP-443 Grach 18連マガジン"
+      }
+    },
+    "mp5": {
+      "label": "HK MP5 9x19",
+      "names": {
+        "20": "HK MP5 20連マガジン",
+        "30": "HK MP5 30連マガジン",
+        "50": "HK MP5 X-5 50連ドラムマガジン"
+      }
+    },
+    "mp7": {
+      "label": "HK MP7 4.6x30",
+      "names": {
+        "20": "HK MP7 20連マガジン",
+        "30": "HK MP7 30連マガジン",
+        "40": "HK MP7 40連マガジン"
+      }
+    },
+    "mp9": {
+      "label": "MP9 9x19",
+      "names": {
+        "15": "MP9 15連マガジン",
+        "20": "MP9 20連マガジン",
+        "25": "MP9 25連マガジン",
+        "30": "MP9 30連マガジン"
+      }
+    },
+    "p90": {
+      "label": "FN P90 5.7x28",
+      "names": {
+        "30": "FN P90 30連マガジン",
+        "50": "FN P90 50連マガジン"
+      }
+    },
+    "pp2000": {
+      "label": "PP-2000 9x19",
+      "names": {
+        "20": "PP-2000 20連マガジン",
+        "44": "PP-2000 44連マガジン"
+      }
+    },
+    "qbz95": {
+      "label": "QBZ-95 5.8x42",
+      "names": {
+        "30": "QBZ-95 30連マガジン",
+        "75": "QBZ-95 75連ドラムマガジン"
+      }
+    },
+    "qsz92": {
+      "label": "QSZ-92 9x19",
+      "names": {
+        "20": "QSZ-92 20連マガジン"
+      }
+    },
+    "rsh12": {
+      "label": "RSh-12 12.7x55",
+      "names": {
+        "5": "RSh-12 5連マガジン"
+      }
+    },
+    "scarh": {
+      "label": "SCAR-H 7.62x51",
+      "names": {
+        "20": "SCAR-H 20連マガジン"
+      }
+    },
+    "sr2": {
+      "label": "SR-2M 9x21",
+      "names": {
+        "20": "SR-2M 20連マガジン",
+        "30": "SR-2M 30連マガジン"
+      }
+    },
+    "sr25": {
+      "label": "SR-25 7.62x51",
+      "names": {
+        "10": "SR-25 10連マガジン",
+        "20": "SR-25 20連マガジン",
+        "25": "SR-25 25連マガジン",
+        "50": "AR-10 X-25 50連ドラムマガジン"
+      }
+    },
+    "stanag": {
+      "label": "STANAG",
+      "names": {
+        "10": "PMAG GEN M3 10連マガジン",
+        "100": "SureFire MAG5-100 100連マガジン",
+        "20": "PMAG GEN M3 20連マガジン",
+        "30": "PMAG GEN M3 30連マガジン",
+        "40": "PMAG GEN M3 40連マガジン",
+        "60": "SureFire MAG5-60 60連マガジン"
+      }
+    },
+    "sv99": {
+      "label": "SV-99 .22 LR",
+      "names": {
+        "10": "SV-99 10連マガジン",
+        "5": "SV-99 5連マガジン"
+      }
+    },
+    "svd": {
+      "label": "SVD 7.62x54R",
+      "names": {
+        "10": "SVD 10連マガジン",
+        "20": "SVD 20連マガジン"
+      }
+    },
+    "tavor": {
+      "label": "Tavor 5.56x45",
+      "names": {
+        "30": "Tavor 30連マガジン"
+      }
+    },
+    "ucp": {
+      "label": "UCP 4.6x30",
+      "names": {
+        "20": "UCP 20連マガジン"
+      }
+    },
+    "ump": {
+      "label": "HK UMP .45 ACP",
+      "names": {
+        "25": "HK UMP 25連マガジン"
+      }
+    },
+    "usp": {
+      "label": "HK USP .45 ACP",
+      "names": {
+        "12": "HK USP 12連マガジン"
+      }
+    },
+    "vector": {
+      "label": "KRISS Vector",
+      "names": {
+        "13": "KRISS Vector 13連マガジン",
+        "25": "KRISS Vector 25連マガジン",
+        "30": "KRISS MagEx 30連マガジン"
+      }
+    },
+    "vks": {
+      "label": "VKS 12.7x55",
+      "names": {
+        "10": "VKS 10連マガジン",
+        "5": "VKS 5連マガジン"
+      }
+    },
+    "vpo101": {
+      "label": "VPO-101 7.62x51",
+      "names": {
+        "10": "VPO-101 10連マガジン",
+        "20": "VPO-101 20連マガジン"
+      }
+    },
+    "vss": {
+      "label": "VSS/VAL 9x39",
+      "names": {
+        "10": "VSS/VAL 10連マガジン",
+        "20": "VSS/VAL 6L25 20連マガジン",
+        "30": "VSS/VAL SR3M.130 30連マガジン"
+      }
+    }
+  },
+  "version": 1
+}

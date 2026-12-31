@@ -17,7 +17,7 @@ public final class ItemSizes {
     public static int[] sizeOf(ItemStack stack) {
         if (!stack.isEmpty()) {
             int h = Config.SIZE_OVERRIDES.get().hashCode() * 31 + Config.ATTACHMENT_SIZE_BONUS.get().hashCode()
-                + Config.PROFILES.get().hashCode() * 131;
+                + Config.PROFILES.get().hashCode() * 131 + ItemSizeConfig.generation() * 17;
             if (h != cacheHash) { CACHE.clear(); cacheHash = h; }
             // Key on size-relevant identity only: whole-NBT keys churn every shot
             // (condition/queue tags) and bloat the cache.
@@ -66,51 +66,37 @@ public final class ItemSizes {
             if (prof != null && prof.grid != null)
                 return AttachmentSizes.sizedWithAttachments(prof.grid.clone(), stack);
             String type = TimelessAPI.getCommonGunIndex(gun.getGunId(stack)).map(i -> i.getType()).orElse("");
-            return AttachmentSizes.sizedWithAttachments(switch (type == null ? "" : type.toLowerCase()) {
-                case "pistol" -> new int[]{2, 1};
-                case "smg" -> new int[]{3, 2};
-                case "rifle", "shotgun" -> new int[]{5, 2};
-                case "dmr" -> new int[]{5, 2};
-                case "sniper" -> new int[]{6, 2};
-                case "mg" -> new int[]{6, 3};
-                case "rpg" -> new int[]{6, 3};
-                default -> new int[]{4, 2};
-            }, stack);
+            // Gun-type footprint table lives in config/tarkovtacz/item_sizes.json.
+            return AttachmentSizes.sizedWithAttachments(ItemSizeConfig.gunType(type), stack);
         }
-        if (IAmmo.getIAmmoOrNull(stack) != null) return new int[]{1, 1};
+        if (IAmmo.getIAmmoOrNull(stack) != null) return ItemSizeConfig.ammo();
         IAttachment att = IAttachment.getIAttachmentOrNull(stack);
-        if (att != null && att.getType(stack) != null) {
-            return switch (att.getType(stack)) {
-                case SCOPE, STOCK, EXTENDED_MAG -> new int[]{2, 1};
-                default -> new int[]{1, 1};
-            };
-        }
-        if (stack.getItem() instanceof com.nekoyukke.tarkovtacz.item.MagazineItem) {
-            int cap = GunState.magCapacity(stack);
-            if (cap >= 75) return new int[]{2, 2};
-            if (cap >= 60) return new int[]{1, 3};
-            if (cap >= 40) return new int[]{1, 2};
-            String fam = GunState.magFamily(stack);
-            if (fam.equals("glock") || fam.equals("m1911") || fam.equals("usp") || fam.equals("deagle")) return new int[]{1, 1};
-            return new int[]{1, 2};
-        }
+        if (att != null && att.getType(stack) != null)
+            return ItemSizeConfig.attachmentType(att.getType(stack).name());
+        if (stack.getItem() instanceof com.nekoyukke.tarkovtacz.item.MagazineItem)
+            return ItemSizeConfig.magazine(GunState.magFamily(stack), GunState.magCapacity(stack));
         Item item = stack.getItem();
-        if (item instanceof ArmorItem armor) {
-            return switch (armor.getEquipmentSlot()) {
-                case HEAD -> new int[]{2, 2};
-                case CHEST -> new int[]{3, 3};
-                case LEGS -> new int[]{2, 3};
-                default -> new int[]{2, 2};
-            };
+        if (item instanceof ArmorItem armor)
+            return ItemSizeConfig.armorSlot(armor.getEquipmentSlot().getName());
+        // Class -> config key is the basic rule; the sizes are config values.
+        String classKey =
+            item instanceof SwordItem ? "sword" :
+            item instanceof TridentItem ? "trident" :
+            item instanceof PickaxeItem ? "pickaxe" :
+            item instanceof AxeItem ? "axe" :
+            item instanceof ShovelItem ? "shovel" :
+            item instanceof HoeItem ? "hoe" :
+            item instanceof BowItem ? "bow" :
+            item instanceof CrossbowItem ? "crossbow" :
+            item instanceof ShieldItem ? "shield" :
+            item instanceof BlockItem ? "block" : null;
+        if (classKey != null) {
+            int[] s = ItemSizeConfig.itemClass(classKey);
+            if (s != null) return s;
         }
-        if (item instanceof SwordItem || item instanceof TridentItem) return new int[]{1, 3};
-        if (item instanceof PickaxeItem || item instanceof AxeItem || item instanceof ShovelItem || item instanceof HoeItem) return new int[]{1, 3};
-        if (item instanceof BowItem || item instanceof CrossbowItem) return new int[]{2, 3};
-        if (item instanceof ShieldItem) return new int[]{2, 3};
-        if (item instanceof BlockItem) return new int[]{1, 1};
-        String path = itemId.getPath();
-        if (path.contains("backpack") || path.contains("rucksack")) return new int[]{4, 4};
-        return new int[]{1, 1};
+        int[] byName = ItemSizeConfig.nameKeyword(itemId.getPath());
+        if (byName != null) return byName;
+        return ItemSizeConfig.fallback();
     }
     static int[] parse(String s) {
         try { String[] a = s.trim().toLowerCase().split("x");

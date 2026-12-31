@@ -17,8 +17,8 @@ import zlib
 # the left/top edges, shadow colours on the right/bottom.
 
 # Curved box magazine.  The loaded one shows brass cartridge tops in the
-# feed lips; the blank is the same shell in unpainted light grey with a
-# dark, empty mouth.
+# feed lips; the blank frame is the exact same shell in the same colours,
+# just without the brass (dark empty mouth instead).
 MAG_GRID = [
     "....KKKKKK......",
     "...KYyYYyYK.....",
@@ -122,8 +122,8 @@ SPRITES = {
     ),
     "blank_magazine": (
         {
-            "K": "#4a4a45", "L": "#e8e4d8", "M": "#cac4b2", "D": "#a39b86",
-            "r": "#8a8271", "Y": "#3a3a38", "y": "#55534c", "B": "#b5ae9c",
+            "K": "#202226", "L": "#8a939e", "M": "#565e68", "D": "#363c44",
+            "r": "#262a30", "Y": "#262a30", "y": "#262a30", "B": "#22252a",
         },
         MAG_GRID,
     ),

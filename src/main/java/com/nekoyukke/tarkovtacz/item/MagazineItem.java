@@ -21,6 +21,15 @@ public class MagazineItem extends Item {
             () -> () -> com.nekoyukke.tarkovtacz.client.MagazineClientExtensions.register(consumer));
     }
 
+    /** Real magazine name by family x capacity, from
+     *  config/tarkovtacz/magazine_names.json (e.g. 6L31, MAG5-60).
+     *  Loaded count is never in the name (mag-check spec); anvil custom
+     *  names still win via ItemStack.getHoverName. */
+    @Override public Component getName(ItemStack stack) {
+        String fam = GunState.magFamily(stack);
+        if (fam == null || fam.isEmpty()) return super.getName(stack);
+        return Component.literal(MagazineNames.nameFor(fam, GunState.magCapacity(stack)));
+    }
     @Override public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
         ItemStack mag = player.getItemInHand(hand);
         if (!Config.ENABLE_MAGAZINES.get()) return InteractionResultHolder.pass(mag);
@@ -64,7 +73,7 @@ public class MagazineItem extends Item {
     @Override public void appendHoverText(ItemStack stack, Level level, List<Component> tip, TooltipFlag flag) {
         String fam = GunState.magFamily(stack);
         List<GunState.Round> q = GunState.queue(stack);
-        tip.add(Component.translatable("tooltip.tarkovtacz.mag_family", fam.isEmpty() ? "?" : fam));
+        tip.add(Component.translatable("tooltip.tarkovtacz.mag_family", MagazineNames.labelFor(fam)));
         String ammo = GunState.magAmmoId(stack);
         tip.add(Component.translatable("tooltip.tarkovtacz.mag_ammo", ammo == null ? "-" : ammo));
         boolean checked = GunState.peek(stack).getBoolean("checked");

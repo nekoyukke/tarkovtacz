@@ -35,9 +35,9 @@ public class TarkovTacz {
     public static final DeferredRegister<RecipeSerializer<?>> SERIALIZERS = DeferredRegister.create(ForgeRegistries.RECIPE_SERIALIZERS, MODID);
     public static final DeferredRegister<CreativeModeTab> TABS = DeferredRegister.create(Registries.CREATIVE_MODE_TAB, MODID);
 
-    public static final RegistryObject<Item> CHEST_RIG = ITEMS.register("chest_rig", () -> new ContainerItem(8, 4, false));
-    public static final RegistryObject<Item> BACKPACK = ITEMS.register("backpack", () -> new ContainerItem(10, 7, false));
-    public static final RegistryObject<Item> SECURE_POUCH = ITEMS.register("secure_pouch", () -> new ContainerItem(4, 3, true));
+    public static final RegistryObject<Item> CHEST_RIG = ITEMS.register("chest_rig", () -> new ContainerItem("chest_rig", 8, 4, false));
+    public static final RegistryObject<Item> BACKPACK = ITEMS.register("backpack", () -> new ContainerItem("backpack", 10, 7, false));
+    public static final RegistryObject<Item> SECURE_POUCH = ITEMS.register("secure_pouch", () -> new ContainerItem("secure_pouch", 4, 3, true));
     public static final RegistryObject<Item> MAGAZINE = ITEMS.register("magazine", MagazineItem::new);
     public static final RegistryObject<Item> BLANK_MAGAZINE = ITEMS.register("blank_magazine", BlankMagazineItem::new);
     public static final RegistryObject<Item> CLEANING_KIT = ITEMS.register("cleaning_kit", SimpleItems.CleaningKit::new);
@@ -91,6 +91,11 @@ public class TarkovTacz {
         ModLoadingContext.get().registerConfig(ModConfig.Type.SERVER, Config.SPEC);
         AmmoTypes.ensureLoaded(net.minecraftforge.fml.loading.FMLPaths.CONFIGDIR.get()
             .resolve("tarkovtacz").resolve("ammo_types.json"));
+        MagazineNames.ensureLoaded(net.minecraftforge.fml.loading.FMLPaths.CONFIGDIR.get()
+            .resolve("tarkovtacz").resolve("magazine_names.json"));
+        com.nekoyukke.tarkovtacz.grid.ItemSizeConfig.ensureLoaded(
+            net.minecraftforge.fml.loading.FMLPaths.CONFIGDIR.get()
+                .resolve("tarkovtacz").resolve("item_sizes.json"));
         bus.addListener(this::commonSetup);
         // Medical/weight config values are applied on load/reload only,
         // not re-applied every 10 ticks per player.

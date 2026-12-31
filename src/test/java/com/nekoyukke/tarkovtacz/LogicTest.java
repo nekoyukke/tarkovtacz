@@ -1088,4 +1088,73 @@ class LogicTest {
         assertEquals(1.0, MagazineRenderMath.indicatorFraction(30, 30, false), 1e-9);
         assertEquals(1.0, MagazineRenderMath.indicatorFraction(999, 30, true), 1e-9);
     }
+
+    @Test void magazineNamesFromConfigDefault() {
+        assertNull(MagazineNames.replaceFromJson(MagazineNames.defaultJson()));
+        assertEquals("SureFire MAG5-60 60連マガジン", MagazineNames.nameFor("stanag", 60));
+        assertEquals("PMAG GEN M3 30連マガジン", MagazineNames.nameFor("stanag", 30));
+        assertEquals("AK-74 6L31 60連マガジン", MagazineNames.nameFor("ak545", 60));
+        assertEquals("AK-74 6L23 30連マガジン", MagazineNames.nameFor("ak545", 30));
+        assertEquals("Glock \"Big Stick\" 33連マガジン", MagazineNames.nameFor("glock", 33));
+        assertEquals("STANAG", MagazineNames.labelFor("stanag"));
+        // No exact entry: config fallbackFormat with the config label.
+        assertEquals("STANAG 75連マガジン", MagazineNames.nameFor("stanag", 75));
+        assertEquals("AK 7.62x39 60連マガジン", MagazineNames.nameFor("ak762", 60));
+        // Unknown family: raw id label, still formatted.
+        assertEquals("556x45 30連マガジン", MagazineNames.nameFor("generic_556x45", 30));
+    }
+    @Test void magazineNamesAreConfigDrivenNotHardcoded() {
+        // Editing the config changes names, labels and the fallback format.
+        String custom = "{\"fallbackFormat\":\"{label} [{capacity}]\",\"families\":{"
+            + "\"stanag\":{\"label\":\"AR\",\"names\":{\"60\":\"custom sixty\"}}}}";
+        assertNull(MagazineNames.replaceFromJson(custom));
+        assertEquals("custom sixty", MagazineNames.nameFor("stanag", 60));
+        assertEquals("AR [30]", MagazineNames.nameFor("stanag", 30));
+        assertEquals("AR", MagazineNames.labelFor("stanag"));
+        // Broken config: plain family+capacity fallback, no crash, no stale table.
+        assertNotNull(MagazineNames.replaceFromJson("{not json"));
+        assertEquals("stanag 60", MagazineNames.nameFor("stanag", 60));
+        assertEquals("ak545", MagazineNames.labelFor("ak545"));
+        // Restore defaults for other tests.
+        assertNull(MagazineNames.replaceFromJson(MagazineNames.defaultJson()));
+    }
+    @Test void itemSizesFromConfigDefault() {
+        assertNull(ItemSizeConfig.replaceFromJson(ItemSizeConfig.defaultJson()));
+        assertArrayEquals(new int[]{2, 1}, ItemSizeConfig.gunType("pistol"));
+        assertArrayEquals(new int[]{5, 2}, ItemSizeConfig.gunType("rifle"));
+        assertArrayEquals(new int[]{6, 2}, ItemSizeConfig.gunType("sniper"));
+        assertArrayEquals(new int[]{4, 2}, ItemSizeConfig.gunType("unknown_type"));
+        assertArrayEquals(new int[]{2, 1}, ItemSizeConfig.attachmentType("SCOPE"));
+        assertArrayEquals(new int[]{1, 1}, ItemSizeConfig.attachmentType("GRIP"));
+        assertArrayEquals(new int[]{2, 2}, ItemSizeConfig.magazine("stanag", 100));
+        assertArrayEquals(new int[]{1, 3}, ItemSizeConfig.magazine("stanag", 60));
+        assertArrayEquals(new int[]{1, 2}, ItemSizeConfig.magazine("stanag", 40));
+        assertArrayEquals(new int[]{1, 2}, ItemSizeConfig.magazine("stanag", 30));
+        assertArrayEquals(new int[]{1, 1}, ItemSizeConfig.magazine("glock", 17));
+        assertArrayEquals(new int[]{3, 3}, ItemSizeConfig.armorSlot("chest"));
+        assertArrayEquals(new int[]{1, 3}, ItemSizeConfig.itemClass("sword"));
+        assertArrayEquals(new int[]{4, 4}, ItemSizeConfig.nameKeyword("travel_backpack"));
+        assertArrayEquals(new int[]{10, 7}, ItemSizeConfig.container("backpack"));
+        assertArrayEquals(new int[]{8, 4}, ItemSizeConfig.container("chest_rig"));
+        assertArrayEquals(new int[]{4, 3}, ItemSizeConfig.container("secure_pouch"));
+        assertNull(ItemSizeConfig.container("no_such_container"));
+    }
+    @Test void itemSizesAreConfigDrivenNotHardcoded() {
+        String custom = "{\"fallback\":[2,2],\"gunTypes\":{\"rifle\":[7,2]},"
+            + "\"magazine\":{\"thresholds\":[{\"minCapacity\":30,\"size\":[2,3]}],"
+            + "\"smallFamilies\":[],\"smallFamilySize\":[1,1],\"default\":[1,4]},"
+            + "\"containers\":{\"backpack\":[12,8]}}";
+        assertNull(ItemSizeConfig.replaceFromJson(custom));
+        assertArrayEquals(new int[]{7, 2}, ItemSizeConfig.gunType("rifle"));
+        assertArrayEquals(new int[]{2, 2}, ItemSizeConfig.gunType("pistol")); // no entry, no default -> fallback
+        assertArrayEquals(new int[]{2, 3}, ItemSizeConfig.magazine("stanag", 30));
+        assertArrayEquals(new int[]{1, 4}, ItemSizeConfig.magazine("glock", 17));
+        assertArrayEquals(new int[]{12, 8}, ItemSizeConfig.container("backpack"));
+        // Broken config: 1x1 everywhere, containers absent (registration default kept).
+        assertNotNull(ItemSizeConfig.replaceFromJson("[broken"));
+        assertArrayEquals(new int[]{1, 1}, ItemSizeConfig.gunType("rifle"));
+        assertArrayEquals(new int[]{1, 1}, ItemSizeConfig.magazine("stanag", 60));
+        assertNull(ItemSizeConfig.container("backpack"));
+        assertNull(ItemSizeConfig.replaceFromJson(ItemSizeConfig.defaultJson()));
+    }
 }

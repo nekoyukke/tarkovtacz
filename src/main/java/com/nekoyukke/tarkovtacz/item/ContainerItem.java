@@ -13,11 +13,24 @@ import java.util.List;
 import java.util.UUID;
 
 public class ContainerItem extends Item {
-    public final int cols, rows;
+    /** Config key in item_sizes.json "containers" (e.g. "backpack"). */
+    public final String kind;
+    // Registration defaults, used only when the config entry is absent or
+    // the config is broken, so stored contents are never squeezed out.
+    private final int defaultCols, defaultRows;
     public final boolean secure;
-    public ContainerItem(int cols, int rows, boolean secure) {
+    public ContainerItem(String kind, int cols, int rows, boolean secure) {
         super(new Item.Properties().stacksTo(1));
-        this.cols = cols; this.rows = rows; this.secure = secure;
+        this.kind = kind; this.defaultCols = cols; this.defaultRows = rows; this.secure = secure;
+    }
+    /** Grid dimensions from config/tarkovtacz/item_sizes.json. */
+    public int cols() {
+        int[] s = com.nekoyukke.tarkovtacz.grid.ItemSizeConfig.container(kind);
+        return s == null ? defaultCols : s[0];
+    }
+    public int rows() {
+        int[] s = com.nekoyukke.tarkovtacz.grid.ItemSizeConfig.container(kind);
+        return s == null ? defaultRows : s[1];
     }
     @Override public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
         ItemStack stack = player.getItemInHand(hand);
@@ -46,13 +59,13 @@ public class ContainerItem extends Item {
             stack.getOrCreateTag().putUUID("tarkovtacz_uuid", UUID.randomUUID());
             UUID uuid = stack.getTag().getUUID("tarkovtacz_uuid");
             NetworkHooks.openScreen(sp, new SimpleMenuProvider(
-                (id, inv, p) -> new GridMenu(id, inv, hand, uuid, cols, rows),
-                stack.getHoverName()), buf -> { buf.writeEnum(hand); buf.writeUUID(uuid); buf.writeVarInt(cols); buf.writeVarInt(rows); buf.writeByte(-1); });
+                (id, inv, p) -> new GridMenu(id, inv, hand, uuid, cols(), rows()),
+                stack.getHoverName()), buf -> { buf.writeEnum(hand); buf.writeUUID(uuid); buf.writeVarInt(cols()); buf.writeVarInt(rows()); buf.writeByte(-1); });
         }
         return InteractionResultHolder.sidedSuccess(stack, level.isClientSide);
     }
     @Override public void appendHoverText(ItemStack stack, Level level, List<Component> tip, TooltipFlag flag) {
-        tip.add(Component.translatable("tooltip.tarkovtacz.grid_size", cols, rows));
+        tip.add(Component.translatable("tooltip.tarkovtacz.grid_size", cols(), rows()));
         if (secure) tip.add(Component.translatable("tooltip.tarkovtacz.secure"));
         if (com.nekoyukke.tarkovtacz.player.PlayerData.isEquippable(stack))
             tip.add(Component.translatable("tooltip.tarkovtacz.equip_hint"));

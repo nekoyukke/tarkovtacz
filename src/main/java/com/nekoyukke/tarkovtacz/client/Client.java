@@ -206,6 +206,8 @@ public final class Client {
     @SubscribeEvent public static void onLogout(net.minecraftforge.client.event.ClientPlayerNetworkEvent.LoggingOut e) {
         reloadKeyWasDown = false; magReloadUntilTick = -1;
         AmmoTypes.restoreLocal(); // server-synced definitions must not leak into singleplayer
+        com.nekoyukke.tarkovtacz.gun.MagazineNames.restoreLocal();
+        com.nekoyukke.tarkovtacz.grid.ItemSizeConfig.restoreLocal();
         Net.clientWeightKg = -1; Net.clientBodyHp = null; Net.clientBleedMask = 0; Net.clientFractureMask = 0;
         Net.clientHeavyBleedMask = 0; Net.clientInPain = false;
         Net.clientPainkillerTicks = 0;

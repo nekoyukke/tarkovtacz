@@ -778,6 +778,11 @@ public final class Events {
         if (e.getEntity() instanceof ServerPlayer sp) {
             if (AmmoTypes.sourceJson() != null)
                 com.nekoyukke.tarkovtacz.net.Net.sendTypes(sp, AmmoTypes.sourceJson());
+            if (MagazineNames.sourceJson() != null)
+                com.nekoyukke.tarkovtacz.net.Net.sendMagazineNames(sp, MagazineNames.sourceJson());
+            if (com.nekoyukke.tarkovtacz.grid.ItemSizeConfig.sourceJson() != null)
+                com.nekoyukke.tarkovtacz.net.Net.sendItemSizes(sp,
+                    com.nekoyukke.tarkovtacz.grid.ItemSizeConfig.sourceJson());
             for (int i = 0; i < sp.getInventory().getContainerSize(); i++)
                 trimOverCapacity(sp, sp.getInventory().getItem(i));
             applyMedicalConfig();
@@ -839,7 +844,24 @@ public final class Events {
                     return 0;
                 }
                 com.nekoyukke.tarkovtacz.net.Net.broadcastTypes(AmmoTypes.sourceJson());
-                src.sendSystemMessage(Component.literal("[tarkovtacz] reloaded " + AmmoTypes.all().size() + " ammo types"));
+                // Same reload covers the other config tables (names, sizes):
+                // broken files degrade to fallback names / 1x1 sizes and say so.
+                String nameErr = MagazineNames.configFile() == null ? null
+                    : MagazineNames.loadFromFile(MagazineNames.configFile());
+                if (nameErr != null)
+                    src.sendSystemMessage(Component.literal("[tarkovtacz] magazine_names.json error: " + nameErr));
+                else
+                    com.nekoyukke.tarkovtacz.net.Net.broadcastMagazineNames(MagazineNames.sourceJson());
+                var sizeFile = com.nekoyukke.tarkovtacz.grid.ItemSizeConfig.configFile();
+                String sizeErr = sizeFile == null ? null
+                    : com.nekoyukke.tarkovtacz.grid.ItemSizeConfig.loadFromFile(sizeFile);
+                if (sizeErr != null)
+                    src.sendSystemMessage(Component.literal("[tarkovtacz] item_sizes.json error: " + sizeErr));
+                else
+                    com.nekoyukke.tarkovtacz.net.Net.broadcastItemSizes(
+                        com.nekoyukke.tarkovtacz.grid.ItemSizeConfig.sourceJson());
+                src.sendSystemMessage(Component.literal("[tarkovtacz] reloaded " + AmmoTypes.all().size()
+                    + " ammo types, " + MagazineNames.familyCount() + " magazine name families, item sizes"));
                 return 1;
             }));
         ammoCmd.then(Commands.literal("give").requires(s -> s.hasPermission(2))
@@ -1408,10 +1430,10 @@ public final class Events {
         if (uuid == null) return;
         int ordinal = slot.ordinal();
         net.minecraftforge.network.NetworkHooks.openScreen(player, new net.minecraft.world.SimpleMenuProvider(
-            (id, inv, p) -> new GridMenu(id, inv, net.minecraft.world.InteractionHand.MAIN_HAND, uuid, ci.cols, ci.rows, ordinal),
+            (id, inv, p) -> new GridMenu(id, inv, net.minecraft.world.InteractionHand.MAIN_HAND, uuid, ci.cols(), ci.rows(), ordinal),
             worn.getHoverName()),
             buf -> { buf.writeEnum(net.minecraft.world.InteractionHand.MAIN_HAND); buf.writeUUID(uuid);
-                     buf.writeVarInt(ci.cols); buf.writeVarInt(ci.rows); buf.writeByte(ordinal); });
+                     buf.writeVarInt(ci.cols()); buf.writeVarInt(ci.rows()); buf.writeByte(ordinal); });
     }
 
     // ---------- chest grid ----------
