@@ -24,6 +24,7 @@
  "tooltip.tarkovtacz.extended_mag_disabled": "Extended-mag effect disabled (capacity comes from magazine item)",
  "msg.tarkovtacz.mag_full": "Magazine full",
  "msg.tarkovtacz.no_loose_ammo": "No matching loose ammo",
+ "msg.tarkovtacz.pouch_stashed": "Secure pouch stashed (returns on re-login)",
  "msg.tarkovtacz.no_magazine": "No fitting magazine (family: %s)",
  "msg.tarkovtacz.mag_swapped": "Magazine swapped: %s rounds",
  "msg.tarkovtacz.mag_reloading": "Swapping magazine %s%%",

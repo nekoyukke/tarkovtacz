@@ -169,9 +169,8 @@ public final class MagSearch {
     /** GridStore.sanitize with eject-to-player; true when NBT changed. */
     static boolean sanitizeContainer(ServerPlayer player, ItemStack container) {
         if (!(container.getItem() instanceof ContainerItem ci) || ci.secure) return false;
-        boolean changed = GridStore.sanitize(container, ci.cols(), ci.rows(), stack -> {
-            if (!player.getInventory().add(stack) && !stack.isEmpty()) player.drop(stack, false);
-        });
+        boolean changed = GridStore.sanitize(container, ci.cols(), ci.rows(),
+            stack -> com.nekoyukke.tarkovtacz.TarkovTacz.giveOrDrop(player, stack));
         if (changed) player.getInventory().setChanged();
         return changed;
     }
@@ -394,6 +393,15 @@ public final class MagSearch {
         for (GridMath.Rect r : GridMath.repair(ci.cols(), ci.rows(), GridStore.rects(placements)))
             if (r != null) repaired.add(r);
         int[] size = ItemSizes.sizeOf(mag);
-        return GridMath.findSpot(ci.cols(), ci.rows(), repaired, size[0], size[1]) != null;
+        if (GridMath.findSpot(ci.cols(), ci.rows(), repaired, size[0], size[1]) != null) return true;
+        // GridStore.insert also merges into a same-item placement; count
+        // that room too (magazines are stacksTo(1), but stay exact anyway).
+        int mergeRoom = 0;
+        for (GridStore.Placement p : placements) {
+            if (p.isRaw()) continue;
+            if (ItemStack.isSameItemSameTags(p.stack, mag))
+                mergeRoom += GunState.mergeAmount(mag.getCount(), p.stack.getCount(), p.stack.getMaxStackSize());
+        }
+        return mergeRoom >= mag.getCount();
     }
 }

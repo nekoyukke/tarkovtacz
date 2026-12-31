@@ -67,19 +67,85 @@ public final class GunState {
         for (int i = 0; i < Math.min(list.size(), MAX_QUEUE); i++) out.add(Round.decode(list.getString(i)));
         return out;
     }
-    /** Loaded-round count without decoding the queue (renderer path). */
+    /** Rounds beyond MAX_QUEUE, kept as raw strings so a crafted overfilled
+     *  magazine never silently loses them: they live in "queueOverflow"
+     *  (plus any legacy tail of an over-long "queue" list) and shift back
+     *  into the active queue as rounds are consumed. */
+    private static List<String> overflowRaw(ItemStack gun) {
+        List<String> out = new ArrayList<>();
+        ListTag list = peek(gun).getList("queue", Tag.TAG_STRING);
+        for (int i = MAX_QUEUE; i < list.size(); i++) out.add(list.getString(i));
+        ListTag over = peek(gun).getList("queueOverflow", Tag.TAG_STRING);
+        for (int i = 0; i < over.size(); i++) out.add(over.getString(i));
+        return out;
+    }
+    public static int overflowSize(ItemStack gun) { return overflowRaw(gun).size(); }
+    /** Decode and clear the overflow rounds (caller returns them as loose
+     *  ammo, e.g. when the magazine itself is consumed by a swap). */
+    public static List<Round> drainOverflow(ItemStack gun) {
+        List<String> raw = overflowRaw(gun);
+        if (raw.isEmpty()) return List.of();
+        CompoundTag c = tag(gun);
+        ListTag list = c.getList("queue", Tag.TAG_STRING);
+        while (list.size() > MAX_QUEUE) list.remove(list.size() - 1);
+        c.remove("queueOverflow");
+        List<Round> out = new ArrayList<>(raw.size());
+        for (String r : raw) out.add(Round.decode(r));
+        return out;
+    }
+    /** Loaded-round count without decoding the queue (renderer/weight path).
+     *  Includes overflow rounds: they are real rounds in the magazine. */
     public static int queueSize(ItemStack gun) {
-        return Math.min(peek(gun).getList("queue", Tag.TAG_STRING).size(), MAX_QUEUE);
+        return peek(gun).getList("queue", Tag.TAG_STRING).size()
+            + peek(gun).getList("queueOverflow", Tag.TAG_STRING).size();
     }
     /** Decode only the head round (HUD path: no full queue decode per frame). */
     public static Round headRound(ItemStack gun) {
         ListTag list = peek(gun).getList("queue", Tag.TAG_STRING);
         return list.isEmpty() ? null : Round.decode(list.getString(0));
     }
+    /**
+     * Write the active queue, preserving overflow rounds: excess beyond
+     * MAX_QUEUE goes to "queueOverflow", and when the active queue shrinks
+     * (unload/fire) overflow rounds shift back in. Nothing is truncated.
+     * Use setQueueExact only where clearing is intentional (explosive guns,
+     * Arcana ammo switch) and the rounds are accounted for elsewhere.
+     */
     public static void setQueue(ItemStack gun, List<Round> q) {
+        List<String> overflow = overflowRaw(gun);
+        List<Round> active = new ArrayList<>(q);
+        if (active.size() > MAX_QUEUE) {
+            List<String> excess = new ArrayList<>();
+            for (Round r : active.subList(MAX_QUEUE, active.size())) excess.add(r.encode());
+            excess.addAll(overflow);
+            overflow = excess;
+            active = new ArrayList<>(active.subList(0, MAX_QUEUE));
+        } else {
+            int fill = Math.min(MAX_QUEUE - active.size(), overflow.size());
+            for (int i = 0; i < fill; i++) active.add(Round.decode(overflow.get(i)));
+            overflow = new ArrayList<>(overflow.subList(fill, overflow.size()));
+        }
+        writeQueue(gun, active, overflow);
+    }
+    /** Write exactly this queue and drop any overflow (intentional clear). */
+    public static void setQueueExact(ItemStack gun, List<Round> q) {
+        List<Round> active = q.size() > MAX_QUEUE
+            ? new ArrayList<>(q.subList(0, MAX_QUEUE)) : q;
+        List<String> overflow = new ArrayList<>();
+        for (Round r : q.subList(active.size(), q.size())) overflow.add(r.encode());
+        writeQueue(gun, active, overflow);
+    }
+    private static void writeQueue(ItemStack gun, List<Round> active, List<String> overflow) {
+        CompoundTag c = tag(gun);
         ListTag list = new ListTag();
-        for (int i = 0; i < Math.min(q.size(), MAX_QUEUE); i++) list.add(StringTag.valueOf(q.get(i).encode()));
-        tag(gun).put("queue", list);
+        for (Round r : active) list.add(StringTag.valueOf(r.encode()));
+        c.put("queue", list);
+        if (overflow.isEmpty()) c.remove("queueOverflow");
+        else {
+            ListTag over = new ListTag();
+            for (String r : overflow) over.add(StringTag.valueOf(r));
+            c.put("queueOverflow", over);
+        }
     }
     /** Pad with FMJ / trim tail so queue length == total loaded rounds. Head is next to fire. */
     public static List<Round> resync(List<Round> q, int total, String ammoId) {

@@ -355,6 +355,7 @@ public final class Client {
             int[] cell = cellAt(mouseX, mouseY);
             if (cell != null && menu.getCarried().isEmpty()) {
                 for (GridStore.Placement p : cachedPlacements) {
+                    if (p.isRaw()) continue; // unknown item: preserved cell, no tooltip
                     int[] s = ItemSizes.sizeOf(p.stack);
                     if (GridMath.rect(p.x, p.y, s[0], s[1], p.rotated).contains(cell[0], cell[1])) {
                         g.renderTooltip(font, p.stack, mouseX, mouseY); break;

@@ -192,8 +192,15 @@ public class TarkovTacz {
         return stack;
     }
     public static void giveOrDrop(Player player, ItemStack stack) {
-        if (stack.isEmpty()) return;
-        if (!player.getInventory().add(stack) && !stack.isEmpty()) player.drop(stack, false);
+        // Split over-max stacks first: inventory slots and item entities
+        // store count as a byte, so count>127 given/dropped whole wraps
+        // negative on save and the stack vanishes.
+        while (!stack.isEmpty()) {
+            int chunk = Math.min(stack.getCount(), Math.max(1, stack.getMaxStackSize()));
+            ItemStack part = stack.copy(); part.setCount(chunk);
+            stack.shrink(chunk);
+            if (!player.getInventory().add(part) && !part.isEmpty()) player.drop(part, false);
+        }
     }
     /** First loose-ammo stack in player inventory matching ammoId (any caliber if null). */
     public static ItemStack findLooseAmmo(Player player, String ammoId) {

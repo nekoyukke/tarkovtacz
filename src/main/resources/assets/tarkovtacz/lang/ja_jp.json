@@ -24,6 +24,7 @@
  "tooltip.tarkovtacz.extended_mag_disabled": "拡張マガジン効果は無効化されています (容量はマガジン側で決まります)",
  "msg.tarkovtacz.mag_full": "マガジン満タン",
  "msg.tarkovtacz.no_loose_ammo": "合うバラ弾が無い",
+ "msg.tarkovtacz.pouch_stashed": "セキュアポーチを保管した（再ログインで戻る）",
  "msg.tarkovtacz.no_magazine": "適合マガジンが無い (ファミリー: %s)",
  "msg.tarkovtacz.mag_swapped": "マガジン交換: %s発",
  "msg.tarkovtacz.mag_reloading": "マガジン交換中 %s%%",

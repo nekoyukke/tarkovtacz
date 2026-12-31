@@ -107,7 +107,7 @@ public final class Events {
         List<GunState.Round> q = GunState.queue(gun);
         boolean queueMatches = !q.isEmpty() && q.get(0).ammoId().equals(current);
         if (!queueMatches) {
-            GunState.setQueue(gun, GunState.resync(List.of(), total, current));
+            GunState.setQueueExact(gun, GunState.resync(List.of(), total, current));
             GunState.tag(gun).remove("magFamily");
             GunState.tag(gun).remove("magCapacity");
             GunState.tag(gun).putBoolean("checked", false);
@@ -215,7 +215,7 @@ public final class Events {
         if (prof == null || !prof.enabled) { SNAPSHOTS.remove(player.getUUID()); return; }
         if (explosive(gun, prof)) {
             SNAPSHOTS.remove(player.getUUID());
-            GunState.setQueue(gun, List.of()); // grenade/rocket: no def queue at all
+            GunState.setQueueExact(gun, List.of()); // grenade/rocket: no def queue at all
             return;
         }
         Snapshot snap = SNAPSHOTS.get(player.getUUID());
@@ -263,7 +263,8 @@ public final class Events {
             int capTotal = baseCap + barrel;
             if (total > capTotal) {
                 List<GunState.Round> full = GunState.resync(queue, total, caliberOf(gun));
-                List<GunState.Round> excess = full.subList(capTotal, full.size());
+                List<GunState.Round> excess = new ArrayList<>(full.subList(capTotal, full.size()));
+                excess.addAll(GunState.drainOverflow(gun)); // crafted over-queue: return, never truncate
                 Map<String, Integer> grouped = new LinkedHashMap<>();
                 for (GunState.Round r : excess) grouped.merge(r.encode(), 1, Integer::sum);
                 grouped.forEach((k, n) -> { GunState.Round r = GunState.Round.decode(k); TarkovTacz.giveOrDrop(player, TarkovTacz.makeAmmoDef(r.ammoId(), r.def(), n)); });
@@ -321,7 +322,12 @@ public final class Events {
         // Judge return space by the OLD magazine's real family/capacity
         // (its footprint), not the incoming magazine's.
         String oldFamPre = GunState.magFamilyInGun(gun).isEmpty() ? prof.family : GunState.magFamilyInGun(gun);
-        int oldCapPre = Math.max(1, Math.min(GunState.magCapacityInGun(gun), prof.capFor(oldFamPre)));
+        // Actual old magazine capacity is max(rounds inside, capped stored
+        // capacity); estimate with the same formula (overflow included) so
+        // the footprint judged here matches the magazine returned below.
+        int oldRoundsEst = currentMagRounds(gun) + GunState.overflowSize(gun);
+        int oldCapPre = Math.max(1, Math.max(oldRoundsEst,
+            Math.min(GunState.magCapacityInGun(gun), prof.capFor(oldFamPre))));
         boolean spaceAfterExtract = MagSearch.hasReturnSpace(player,
             TarkovTacz.makeMagazine(oldFamPre, oldCapPre),
             MagSearch.Scope.fromConfig(), candRef);
@@ -334,7 +340,9 @@ public final class Events {
         List<GunState.Round> oldQueue = GunState.resync(GunState.queue(gun), total, caliberOf(gun));
         IGun iGun = IGun.getIGunOrNull(gun);
         boolean barrel = iGun != null && iGun.hasBulletInBarrel(gun) && total > 0;
-        List<GunState.Round> oldMagQueue = barrel && !oldQueue.isEmpty() ? oldQueue.subList(1, oldQueue.size()) : oldQueue;
+        List<GunState.Round> oldMagQueue = new ArrayList<>(
+            barrel && !oldQueue.isEmpty() ? oldQueue.subList(1, oldQueue.size()) : oldQueue);
+        oldMagQueue.addAll(GunState.drainOverflow(gun)); // over-queue rounds stay with the old magazine
         String oldFamily = GunState.magFamilyInGun(gun);
         if (!oldFamily.isEmpty() || !oldMagQueue.isEmpty()) {
             String oldFam = oldFamily.isEmpty() ? prof.family : oldFamily;
@@ -343,7 +351,7 @@ public final class Events {
             int oldCap = Math.max(oldMagQueue.size(),
                 Math.min(GunState.magCapacityInGun(gun), prof.capFor(oldFam)));
             ItemStack oldMag = TarkovTacz.makeMagazine(oldFam, Math.max(1, oldCap));
-            GunState.setQueue(oldMag, new ArrayList<>(oldMagQueue));
+            GunState.setQueue(oldMag, oldMagQueue);
             if (!oldMagQueue.isEmpty()) GunState.tag(oldMag).putString("ammoId", oldMagQueue.get(0).ammoId());
             GunState.setCondition(oldMag, GunState.magConditionInGun(gun));
             GunState.tag(oldMag).putBoolean("checked", false);
@@ -354,9 +362,12 @@ public final class Events {
             } else returnMagazine(player, oldMag);
         }
         List<GunState.Round> newMagQueue = GunState.queue(newMag);
-        if (newMagQueue.size() > GunState.magCapacity(newMag)) {
+        List<GunState.Round> newOverflow = GunState.drainOverflow(newMag);
+        if (newMagQueue.size() > GunState.magCapacity(newMag) || !newOverflow.isEmpty()) {
             // Overfilled magazine (NBT): excess rounds return as loose ammo, not lost.
-            List<GunState.Round> excess = newMagQueue.subList(GunState.magCapacity(newMag), newMagQueue.size());
+            List<GunState.Round> excess = new ArrayList<>(
+                newMagQueue.subList(Math.min(GunState.magCapacity(newMag), newMagQueue.size()), newMagQueue.size()));
+            excess.addAll(newOverflow);
             Map<String, Integer> grouped = new LinkedHashMap<>();
             for (GunState.Round r : excess) grouped.merge(r.encode(), 1, Integer::sum);
             grouped.forEach((k, n) -> { GunState.Round r = GunState.Round.decode(k);
@@ -703,6 +714,38 @@ public final class Events {
             return (net.minecraft.nbt.CompoundTag) persistentDataMethod.invoke(p);
         } catch (Exception ex) { throw new IllegalStateException("getPersistentData unavailable", ex); }
     }
+    /**
+     * Menu closing (incl. disconnect) returns the carried stack to the
+     * inventory, or drops it when full. A carried secure pouch with a full
+     * inventory would drop and could despawn; stash it instead (restored
+     * on login). Returns true when stashed. Called by our menus' removed().
+     */
+    public static boolean stashCarriedPouchIfNoRoom(Player player) {
+        if (!(player instanceof ServerPlayer sp) || !Config.SECURE_POUCH_KEEP.get()) return false;
+        ItemStack carried = sp.containerMenu.getCarried();
+        if (!(carried.getItem() instanceof ContainerItem ci) || !ci.secure) return false;
+        if (sp.getInventory().getFreeSlot() >= 0) return false; // vanilla return will work
+        if (sp.getOffhandItem().isEmpty()) {
+            sp.setItemSlot(net.minecraft.world.entity.EquipmentSlot.OFFHAND, carried);
+            sp.containerMenu.setCarried(ItemStack.EMPTY);
+            sp.getInventory().setChanged();
+            return true;
+        }
+        stashPouch(sp, carried);
+        sp.containerMenu.setCarried(ItemStack.EMPTY);
+        msg(sp, "msg.tarkovtacz.pouch_stashed");
+        return true;
+    }
+    private static void restorePouchStash(ServerPlayer player) {
+        var data = persistentData(player);
+        if (!data.contains(POUCH_STASH_KEY)) return;
+        net.minecraft.nbt.ListTag stash = data.getList(POUCH_STASH_KEY, net.minecraft.nbt.Tag.TAG_COMPOUND);
+        data.remove(POUCH_STASH_KEY);
+        for (int i = 0; i < stash.size(); i++) {
+            ItemStack s = ItemStack.of(stash.getCompound(i));
+            if (!s.isEmpty()) TarkovTacz.giveOrDrop(player, s);
+        }
+    }
     private static void stashPouch(ServerPlayer player, ItemStack pouch) {
         var data = persistentData(player);
         net.minecraft.nbt.ListTag stash = data.contains(POUCH_STASH_KEY)
@@ -776,6 +819,7 @@ public final class Events {
     @SubscribeEvent
     public static void onLogin(PlayerEvent.PlayerLoggedInEvent e) {
         if (e.getEntity() instanceof ServerPlayer sp) {
+            restorePouchStash(sp); // pouch stashed on disconnect/menu close
             if (AmmoTypes.sourceJson() != null)
                 com.nekoyukke.tarkovtacz.net.Net.sendTypes(sp, AmmoTypes.sourceJson());
             if (MagazineNames.sourceJson() != null)
@@ -804,6 +848,7 @@ public final class Events {
         List<GunState.Round> full = GunState.resync(GunState.queue(gun), total, caliberOf(gun));
         Map<String, Integer> grouped = new LinkedHashMap<>();
         for (GunState.Round r : full.subList(capTotal, full.size())) grouped.merge(r.encode(), 1, Integer::sum);
+        for (GunState.Round r : GunState.drainOverflow(gun)) grouped.merge(r.encode(), 1, Integer::sum);
         grouped.forEach((k, n) -> { GunState.Round r = GunState.Round.decode(k);
             TarkovTacz.giveOrDrop(player, TarkovTacz.makeAmmoDef(r.ammoId(), r.def(), n)); });
         GunState.setQueue(gun, new ArrayList<>(full.subList(0, capTotal)));
@@ -811,6 +856,9 @@ public final class Events {
     }
     @SubscribeEvent
     public static void onLogout(PlayerEvent.PlayerLoggedOutEvent e) {
+        // Last chance for a cursor-carried secure pouch (menu removed()
+        // normally handles it; this covers menus we do not own).
+        if (e.getEntity() instanceof ServerPlayer sp) stashCarriedPouchIfNoRoom(sp);
         clearPlayerState(e.getEntity().getUUID());
     }
 

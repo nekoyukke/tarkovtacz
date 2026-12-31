@@ -162,6 +162,14 @@ public class ChestGridMenu extends AbstractContainerMenu {
     }
 
     @Override public void removed(Player p) {
+        if (!p.level().isClientSide) {
+            com.nekoyukke.tarkovtacz.Events.stashCarriedPouchIfNoRoom(p);
+            ItemStack carried = getCarried();
+            if (carried.getCount() > carried.getMaxStackSize()) {
+                com.nekoyukke.tarkovtacz.TarkovTacz.giveOrDrop(p, carried);
+                setCarried(ItemStack.EMPTY);
+            }
+        }
         super.removed(p); // carried -> back to inventory (or dropped if dead/disconnected)
         if (!p.level().isClientSide) {
             container.stopOpen(p);
@@ -234,6 +242,11 @@ public class ChestGridMenu extends AbstractContainerMenu {
         List<GridMath.Rect> occupied = new ArrayList<>();
         for (int i = 0; i < present.length; i++) {
             if (!present[i]) continue;
+            // Corrupt sizes (0/negative/overflow) never pack: they stay in
+            // the overflow strip instead of overlapping other placements.
+            if (i >= ws.length || i >= hs.length
+                    || ws[i] < 1 || ws[i] > GridMath.MAX_ITEM_DIM
+                    || hs[i] < 1 || hs[i] > GridMath.MAX_ITEM_DIM) continue;
             int[] spot = GridMath.findSpot(cols, rows, occupied, ws[i], hs[i]);
             if (spot == null) continue; // overflow: stays in container, strip shows it
             out[i] = spot;
@@ -319,7 +332,12 @@ public class ChestGridMenu extends AbstractContainerMenu {
         fingerprints[slot] = fingerprintOf(container.getItem(slot));
     }
     public String[] getFingerprints() { return fingerprints.clone(); }
-    public int stripPage() { return stripPage; }
+    /** Current strip page, clamped: contents shrinking under an open menu
+     *  must not leave the strip showing an empty page past the end. */
+    public int stripPage() {
+        stripPage = clamp(stripPage, 0, stripPages() - 1);
+        return stripPage;
+    }
     public int stripCapacity() { return cols * STRIP_ROWS; }
     public int overflowCount() {
         int n = 0;
@@ -438,9 +456,12 @@ public class ChestGridMenu extends AbstractContainerMenu {
                     markRevealed(hit); // count changed: refresh fingerprint
                     container.setChanged();
                 }
-            } else if (container.canPlaceItem(hit, carried)) {
+            } else if (container.canPlaceItem(hit, carried)
+                    && carried.getCount() <= Math.min(carried.getMaxStackSize(), container.getMaxStackSize())) {
                 // Swap atomically in the same slot; revealed stays true, the
-                // incoming stack is the player's own known item.
+                // incoming stack is the player's own known item. Over-max
+                // carried stacks are refused: the slot save would wrap the
+                // byte count and the stack would vanish.
                 ItemStack old = container.getItem(hit);
                 container.setItem(hit, carried);
                 setCarried(old);
@@ -461,7 +482,7 @@ public class ChestGridMenu extends AbstractContainerMenu {
                 if (p.rect() != null && p.rect().contains(cellX, cellY)) return p.slot();
             return -1;
         }
-        int ordinal = stripPage * stripCapacity() + (cellY - rows) * cols + cellX;
+        int ordinal = stripPage() * stripCapacity() + (cellY - rows) * cols + cellX;
         int seen = 0;
         for (Placement p : placements) {
             if (p.rect() != null) continue;
@@ -479,17 +500,26 @@ public class ChestGridMenu extends AbstractContainerMenu {
         if (stack.getCount() != before || stack.isEmpty()) container.setChanged();
     }
 
-    /** Insert carried into first empty slot. @return true if fully inserted. */
+    /** Insert carried into empty slots in max-stack chunks (an over-max
+     *  stack in one slot would wrap the byte count on container save).
+     *  Remainder stays on the cursor. @return true if fully inserted. */
     private boolean putCarried(ItemStack carried) {
-        for (int i = 0; i < containerSize; i++) {
+        int cap = Math.max(1, Math.min(carried.getMaxStackSize(), container.getMaxStackSize()));
+        boolean moved = false;
+        for (int i = 0; i < containerSize && !carried.isEmpty(); i++) {
             if (!container.getItem(i).isEmpty() || !container.canPlaceItem(i, carried)) continue;
-            container.setItem(i, carried);
+            int put = Math.min(carried.getCount(), cap);
+            ItemStack chunk = carried.copy(); chunk.setCount(put);
+            container.setItem(i, chunk);
             markRevealed(i);
-            setCarried(ItemStack.EMPTY);
-            container.setChanged();
-            return true;
+            carried.shrink(put);
+            moved = true;
         }
-        return false;
+        if (moved) {
+            if (carried.isEmpty()) setCarried(ItemStack.EMPTY);
+            container.setChanged();
+        }
+        return carried.isEmpty();
     }
 
     /**
@@ -528,14 +558,17 @@ public class ChestGridMenu extends AbstractContainerMenu {
             if (add > 0) { target.grow(add); remaining -= add; markRevealed(i); }
         }
         if (remaining > 0) {
-            for (int i = 0; i < containerSize; i++) {
+            // Fill empty slots in max-stack chunks; one over-max slot would
+            // wrap the byte count when the container saves.
+            int cap = Math.max(1, Math.min(stack.getMaxStackSize(), container.getMaxStackSize()));
+            for (int i = 0; i < containerSize && remaining > 0; i++) {
                 if (!container.getItem(i).isEmpty() || !container.canPlaceItem(i, stack)) continue;
+                int putCount = Math.min(remaining, cap);
                 ItemStack put = stack.copy();
-                put.setCount(remaining);
+                put.setCount(putCount);
                 container.setItem(i, put);
                 markRevealed(i);
-                remaining = 0;
-                break;
+                remaining -= putCount;
             }
         }
         if (remaining == stack.getCount()) return ItemStack.EMPTY;

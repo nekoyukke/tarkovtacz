@@ -137,9 +137,10 @@ public class GridMenu extends AbstractContainerMenu {
      * relocate what fits, eject the rest to the player instead of trapping it.
      */
     private void sanitize(ItemStack container) {
-        boolean changed = GridStore.sanitize(container, cols, rows, stack -> {
-            if (!player.getInventory().add(stack) && !stack.isEmpty()) player.drop(stack, false);
-        });
+        // giveOrDrop splits over-max stacks; a raw drop of count>127 would
+        // wrap the byte count in the item entity NBT and vanish.
+        boolean changed = GridStore.sanitize(container, cols, rows,
+            stack -> TarkovTacz.giveOrDrop(player, stack));
         if (changed) player.getInventory().setChanged();
     }
 
@@ -156,6 +157,7 @@ public class GridMenu extends AbstractContainerMenu {
         int hit = -1;
         for (int i = 0; i < rects.size(); i++) if (rects.get(i).contains(cellX, cellY)) { hit = i; break; }
         ItemStack carried = getCarried();
+        if (hit >= 0 && placements.get(hit).isRaw()) return; // unknown item: preserved, not takeable
         if (shift) {
             if (hit >= 0) {
                 ItemStack moving = placements.get(hit).stack;
@@ -189,7 +191,11 @@ public class GridMenu extends AbstractContainerMenu {
                 // swap if carried fits where the hit placement was (using its origin)
                 GridStore.Placement old = placements.get(hit);
                 GridMath.Rect swapCand = GridMath.rect(old.x, old.y, size[0], size[1], rotated);
-                if (GridMath.canPlace(cols, rows, rects, swapCand, hit)) {
+                // Swap only when the whole carried stack can land: an
+                // over-max carried stack placed whole would wrap the byte
+                // count on save. Refusing keeps both stacks intact.
+                if (carried.getCount() <= carried.getMaxStackSize()
+                        && GridMath.canPlace(cols, rows, rects, swapCand, hit)) {
                     ItemStack oldStack = old.stack;
                     placements.set(hit, new GridStore.Placement(carried, old.x, old.y, rotated));
                     setCarried(oldStack);
@@ -198,11 +204,30 @@ public class GridMenu extends AbstractContainerMenu {
                 return;
             }
             if (GridMath.canPlace(cols, rows, rects, cand, -1)) {
-                placements.add(new GridStore.Placement(carried, cellX, cellY, rotated));
-                setCarried(ItemStack.EMPTY);
+                // Place at most one max-stack chunk; the remainder stays on
+                // the cursor instead of wrapping the byte count on save.
+                int put = Math.min(carried.getCount(), Math.max(1, carried.getMaxStackSize()));
+                ItemStack placed = carried.copy(); placed.setCount(put);
+                placements.add(new GridStore.Placement(placed, cellX, cellY, rotated));
+                carried.shrink(put);
+                if (carried.isEmpty()) setCarried(ItemStack.EMPTY);
                 GridStore.save(container, placements);
             }
         }
+    }
+    @Override public void removed(Player p) {
+        if (!p.level().isClientSide) {
+            com.nekoyukke.tarkovtacz.Events.stashCarriedPouchIfNoRoom(p);
+            // Over-max carried: vanilla menu-close return would drop it
+            // whole and the byte count would wrap on entity save.
+            ItemStack carried = getCarried();
+            if (carried.getCount() > carried.getMaxStackSize()) {
+                TarkovTacz.giveOrDrop(p, carried);
+                setCarried(ItemStack.EMPTY);
+            }
+        }
+        super.removed(p);
+        persistEquipped();
     }
     @Override public void clicked(int slotId, int button, ClickType type, Player p) {
         if (slotId == slots.size() - 1) return; // equip sync slot is display-only

@@ -10,6 +10,10 @@ import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class LogicTest {
+    @org.junit.jupiter.api.BeforeAll static void bootstrap() {
+        net.minecraft.SharedConstants.tryDetectVersion();
+        net.minecraft.server.Bootstrap.bootStrap();
+    }
     @Test void gridCollisionAndBounds() {
         var occ = List.of(new GridMath.Rect(0, 0, 5, 2));
         assertFalse(GridMath.canPlace(10, 7, occ, new GridMath.Rect(3, 1, 2, 2), -1)); // overlap
@@ -962,7 +966,7 @@ class LogicTest {
         assertTrue(ChestGridMenu.STRIP_ROWS >= 1);
     }
     @Test void gridStoreCapConstant() {
-        assertTrue(GridStore.MAX_PLACEMENTS >= 80 && GridStore.MAX_PLACEMENTS <= 512);
+        assertEquals(32 * 32, GridStore.MAX_PLACEMENTS); // config containers cap at 32x32
     }
 
     @Test void fallFractureChanceCurve() {
@@ -1156,5 +1160,105 @@ class LogicTest {
         assertArrayEquals(new int[]{1, 1}, ItemSizeConfig.magazine("stanag", 60));
         assertNull(ItemSizeConfig.container("backpack"));
         assertNull(ItemSizeConfig.replaceFromJson(ItemSizeConfig.defaultJson()));
+    }
+
+    // ---------- v1.5.5: item-movement adversarial regressions ----------
+    private static net.minecraft.world.item.ItemStack containerWithPlacements(int n, String id, int count) {
+        var container = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.CHEST);
+        var list = new net.minecraft.nbt.ListTag();
+        for (int i = 0; i < n; i++) {
+            var c = new net.minecraft.nbt.CompoundTag();
+            c.putInt("x", i % 32); c.putInt("y", i / 32); c.putBoolean("rot", false);
+            var st = new net.minecraft.nbt.CompoundTag();
+            st.putString("id", id); st.putByte("Count", (byte) count);
+            c.put("stack", st);
+            list.add(c);
+        }
+        container.getOrCreateTag().put("tarkovtacz_grid", list);
+        return container;
+    }
+    @Test void gridStoreOver256PlacementsSurviveLoadSave() {
+        var container = containerWithPlacements(300, "minecraft:stone", 1);
+        var loaded = GridStore.load(container);
+        assertEquals(300, loaded.size()); // was truncated to 256, 44 lost on save
+        GridStore.save(container, loaded);
+        assertEquals(300, GridStore.load(container).size());
+        // Beyond the parse cap: raw preservation, still no loss.
+        var huge = containerWithPlacements(GridStore.MAX_PLACEMENTS + 76, "minecraft:stone", 1);
+        var loadedHuge = GridStore.load(huge);
+        assertEquals(GridStore.MAX_PLACEMENTS + 76, loadedHuge.size());
+        GridStore.save(huge, loadedHuge);
+        assertEquals(GridStore.MAX_PLACEMENTS + 76, GridStore.load(huge).size());
+    }
+    @Test void gridStoreUnknownItemPreservedRaw() {
+        var container = containerWithPlacements(1, "removedmod:thing", 3);
+        var loaded = GridStore.load(container);
+        assertEquals(1, loaded.size());
+        assertTrue(loaded.get(0).isRaw());
+        GridStore.save(container, loaded);
+        var again = GridStore.load(container);
+        assertEquals(1, again.size());
+        assertTrue(again.get(0).isRaw());
+        var rawStack = again.get(0).raw.getCompound("stack");
+        assertEquals("removedmod:thing", rawStack.getString("id"));
+        assertEquals(3, rawStack.getByte("Count"));
+    }
+    @Test void gridStoreOverByteCountSurvives() {
+        var container = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.CHEST);
+        var stack = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.STONE, 200);
+        GridStore.save(container, List.of(new GridStore.Placement(stack, 0, 0, false)));
+        var loaded = GridStore.load(container);
+        assertEquals(1, loaded.size());
+        assertEquals(200, loaded.get(0).stack.getCount()); // byte wrap would give -56/empty
+    }
+    @Test void repairKeepsValidPlacementOverInvalidPredecessor() {
+        // 3x2: out-of-bounds 2x1 first, valid 2x2 at (1,0). Old greedy repair
+        // relocated the 2x1 into (0,0) and ejected the valid 2x2.
+        var fixed = GridMath.repair(3, 2, List.of(
+            new GridMath.Rect(9, 9, 2, 1), new GridMath.Rect(1, 0, 2, 2)));
+        assertNotNull(fixed.get(0));
+        assertNotNull(fixed.get(1));
+        assertEquals(new GridMath.Rect(1, 0, 2, 2), fixed.get(1)); // untouched
+        assertTrue(GridMath.canPlace(3, 2, fixed, fixed.get(0), 0));
+    }
+    @Test void invalidSizesRejectedEverywhere() {
+        assertFalse(GridMath.canPlace(10, 7, List.of(), new GridMath.Rect(1, 0, Integer.MAX_VALUE, 1), -1));
+        assertFalse(GridMath.canPlace(10, 7, List.of(), new GridMath.Rect(0, 0, 0, 1), -1));
+        assertFalse(GridMath.canPlace(10, 7, List.of(), new GridMath.Rect(0, 0, 1, -3), -1));
+        assertNull(GridMath.findSpot(10, 7, List.of(), 0, 0));
+        assertNull(GridMath.findSpot(10, 7, List.of(), -1, 2));
+        assertNull(GridMath.findSpot(10, 7, List.of(), Integer.MAX_VALUE, 1));
+        var fixed = GridMath.repair(4, 4, List.of(
+            new GridMath.Rect(0, 0, 0, 0), new GridMath.Rect(0, 0, Integer.MAX_VALUE, 1),
+            new GridMath.Rect(0, 0, 2, 2)));
+        assertNull(fixed.get(0));
+        assertNull(fixed.get(1));
+        assertNotNull(fixed.get(2));
+        int[][] packed = ChestGridMenu.packSizes(
+            new int[]{0, -2, Integer.MAX_VALUE, 2}, new int[]{1, 1, 1, 2},
+            new boolean[]{true, true, true, true}, 12, 3);
+        assertNull(packed[0]); assertNull(packed[1]); assertNull(packed[2]);
+        assertNotNull(packed[3]);
+    }
+    @Test void queueOverflowPreservedAndShiftsIn() {
+        var mag = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.STONE);
+        List<GunState.Round> rounds = new ArrayList<>();
+        for (int i = 0; i < 1500; i++) rounds.add(new GunState.Round("tacz:556x45", AmmoType.FMJ));
+        GunState.setQueue(mag, rounds);
+        assertEquals(GunState.MAX_QUEUE, GunState.queue(mag).size());
+        assertEquals(500, GunState.overflowSize(mag));
+        assertEquals(1500, GunState.queueSize(mag));
+        // Unload one: overflow shifts in, nothing truncated.
+        var q = GunState.queue(mag); q.remove(0);
+        GunState.setQueue(mag, q);
+        assertEquals(GunState.MAX_QUEUE, GunState.queue(mag).size());
+        assertEquals(499, GunState.overflowSize(mag));
+        assertEquals(1499, GunState.queueSize(mag));
+        // Drain returns the rest; exact clear drops metadata intentionally.
+        assertEquals(499, GunState.drainOverflow(mag).size());
+        assertEquals(0, GunState.overflowSize(mag));
+        GunState.setQueue(mag, rounds);
+        GunState.setQueueExact(mag, List.of());
+        assertEquals(0, GunState.queueSize(mag));
     }
 }
