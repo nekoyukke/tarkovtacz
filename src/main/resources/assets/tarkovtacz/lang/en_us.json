@@ -1,7 +1,7 @@
 {
  "itemGroup.tarkovtacz": "TaCZ Tarkov Grid",
- "item.tarkovtacz.chest_rig": "Chest Rig",
- "item.tarkovtacz.backpack": "Backpack",
+ "item.tarkovtacz.chest_rig": "Chest Rig (Medium)",
+ "item.tarkovtacz.backpack": "Backpack (Medium)",
  "item.tarkovtacz.secure_pouch": "Secure Pouch",
  "item.tarkovtacz.magazine": "Magazine",
  "item.tarkovtacz.cleaning_kit": "Cleaning Kit",
@@ -88,5 +88,19 @@
  "msg.tarkovtacz.tourniquet_used": "Stopped heavy bleeding on %s",
  "msg.tarkovtacz.cms_used": "Operated on %s (max HP %s)",
  "msg.tarkovtacz.no_heavy_bleeding": "No heavy bleeding",
- "msg.tarkovtacz.no_blacked_part": "No blacked-out part"
+ "msg.tarkovtacz.no_blacked_part": "No blacked-out part",
+ "item.tarkovtacz.chest_rig_small": "Small Chest Rig",
+ "item.tarkovtacz.chest_rig_large": "Large Chest Rig",
+ "item.tarkovtacz.backpack_small": "Small Backpack",
+ "item.tarkovtacz.backpack_large": "Large Backpack",
+ "screen.tarkovtacz.loadout": "Loadout",
+ "screen.tarkovtacz.weapons_quick": "Weapons 1/2, Sidearm 3, Quick 4-9",
+ "screen.tarkovtacz.armor": "Armor",
+ "screen.tarkovtacz.crafting": "Crafting",
+ "screen.tarkovtacz.overflow": "Overflow (migration)",
+ "screen.tarkovtacz.pockets": "Pockets",
+ "screen.tarkovtacz.rig": "Chest Rig",
+ "screen.tarkovtacz.backpack": "Backpack",
+ "screen.tarkovtacz.pouch": "Secure Pouch",
+ "msg.tarkovtacz.loadout_migrated": "Inventory migrated to Tarkov-style loadout (E key)"
 }

@@ -75,7 +75,14 @@ public final class Weights {
         return out;
     }
 
-    public static void setOverrides(List<? extends String> lines) {
+        /** Rig/backpack shell weight coefficients (config; defaults keep the
+     *  pre-v1.6.0 formula so existing weights do not change). */
+    public static volatile double containerWeightBaseKg = 0.6;
+    public static volatile double containerWeightPerCellKg = 0.02;
+    public static double containerShellKg(ContainerItem ci) {
+        return containerWeightBaseKg + ci.cols() * ci.rows() * containerWeightPerCellKg;
+    }
+public static void setOverrides(List<? extends String> lines) {
         overrides = Map.copyOf(parseOverrides(lines));
     }
 
@@ -329,7 +336,7 @@ public final class Weights {
         // Corrupt count>1 container: contents exist once, only the shell
         // weight repeats (contents must not be double-counted).
         if (count > 1 && stack.getItem() instanceof ContainerItem ci)
-            return unitWeightKg(stack) + (count - 1) * (ci.secure ? 0.5 : 0.6 + ci.cols() * ci.rows() * 0.02);
+            return unitWeightKg(stack) + (count - 1) * (ci.secure ? 0.5 : containerShellKg(ci));
         return unitWeightKg(stack) * count;
     }
 
@@ -382,7 +389,7 @@ public final class Weights {
                 + loaded * roundWeightKg(GunState.magAmmoId(stack));
         }
         if (item instanceof ContainerItem ci) {
-            double self = ci.secure ? 0.5 : 0.6 + ci.cols() * ci.rows() * 0.02;
+            double self = ci.secure ? 0.5 : containerShellKg(ci);
             return self + contentsWeight(stack, depth, nodes);
         }
         IAmmoBox box = item instanceof IAmmoBox b ? b : null;

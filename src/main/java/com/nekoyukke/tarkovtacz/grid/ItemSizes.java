@@ -15,9 +15,13 @@ public final class ItemSizes {
     private static final java.util.Map<String, int[]> CACHE = new java.util.concurrent.ConcurrentHashMap<>();
     private static int cacheHash = Integer.MIN_VALUE;
     public static int[] sizeOf(ItemStack stack) {
+        var dummyTag = stack.getTag();
+        if (dummyTag != null && dummyTag.contains("tarkovtacz_dummy_w"))
+            return new int[]{Math.max(1, Math.min(16, dummyTag.getInt("tarkovtacz_dummy_w"))),
+                             Math.max(1, Math.min(16, dummyTag.getInt("tarkovtacz_dummy_h")))};
         if (!stack.isEmpty()) {
-            int h = Config.SIZE_OVERRIDES.get().hashCode() * 31 + Config.ATTACHMENT_SIZE_BONUS.get().hashCode()
-                + Config.PROFILES.get().hashCode() * 131 + ItemSizeConfig.generation() * 17;
+            int h = overrides().hashCode() * 31 + bonusLines().hashCode()
+                + profiles().hashCode() * 131 + ItemSizeConfig.generation() * 17;
             if (h != cacheHash) { CACHE.clear(); cacheHash = h; }
             // Key on size-relevant identity only: whole-NBT keys churn every shot
             // (condition/queue tags) and bloat the cache.
@@ -38,6 +42,17 @@ public final class ItemSizes {
         }
         return sizeOfUncached(stack);
     }
+    // Config values throw before the config loads (dev) / are absent in
+    // unit tests; footprint resolution must not crash on early calls.
+    private static java.util.List<? extends String> overrides() {
+        try { return Config.SIZE_OVERRIDES.get(); } catch (IllegalStateException e) { return java.util.List.of(); }
+    }
+    private static java.util.List<? extends String> bonusLines() {
+        try { return Config.ATTACHMENT_SIZE_BONUS.get(); } catch (IllegalStateException e) { return java.util.List.of(); }
+    }
+    private static java.util.List<? extends String> profiles() {
+        try { return Config.PROFILES.get(); } catch (IllegalStateException e) { return java.util.List.of(); }
+    }
     /** Unsearched-chest dummy stacks carry only their footprint (B2). */
     private static String dummyKey(ItemStack stack) {
         var tag = stack.getTag();
@@ -53,7 +68,7 @@ public final class ItemSizes {
         ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
         IGun gun = IGun.getIGunOrNull(stack);
         String gunId = gun != null ? gun.getGunId(stack).toString() : null;
-        for (String line : Config.SIZE_OVERRIDES.get()) {
+        for (String line : overrides()) {
             String[] a = line.split("=");
             if (a.length != 2) continue;
             String key = a[0].trim();

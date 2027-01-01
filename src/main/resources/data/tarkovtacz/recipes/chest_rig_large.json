@@ -1,0 +1,1 @@
+{"type": "minecraft:crafting_shaped", "pattern": ["ILI", "LCL", "LLL"], "key": {"L": {"item": "minecraft:leather"}, "I": {"item": "minecraft:iron_ingot"}, "C": {"item": "minecraft:chest"}}, "result": {"item": "tarkovtacz:chest_rig_large"}}

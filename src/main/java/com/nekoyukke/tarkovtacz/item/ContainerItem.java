@@ -19,9 +19,20 @@ public class ContainerItem extends Item {
     // the config is broken, so stored contents are never squeezed out.
     private final int defaultCols, defaultRows;
     public final boolean secure;
+    /** Equip slot this container fits: "rig", "backpack", or null (pouch).
+     *  Size variants (small/medium/large) share the slot of their kind. */
+    public final String equipKind;
     public ContainerItem(String kind, int cols, int rows, boolean secure) {
+        this(kind, cols, rows, secure, equipKindOf(kind, secure));
+    }
+    /** Equip slot for a container kind; size variants share their kind's slot. */
+    public static String equipKindOf(String kind, boolean secure) {
+        return secure ? null : kind.startsWith("chest_rig") ? "rig" : "backpack";
+    }
+    public ContainerItem(String kind, int cols, int rows, boolean secure, String equipKind) {
         super(new Item.Properties().stacksTo(1));
         this.kind = kind; this.defaultCols = cols; this.defaultRows = rows; this.secure = secure;
+        this.equipKind = equipKind;
     }
     /** Grid dimensions from config/tarkovtacz/item_sizes.json. */
     public int cols() {

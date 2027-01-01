@@ -35,8 +35,16 @@ public class TarkovTacz {
     public static final DeferredRegister<RecipeSerializer<?>> SERIALIZERS = DeferredRegister.create(ForgeRegistries.RECIPE_SERIALIZERS, MODID);
     public static final DeferredRegister<CreativeModeTab> TABS = DeferredRegister.create(Registries.CREATIVE_MODE_TAB, MODID);
 
+    // Containers S/M/L (v1.6.0): existing chest_rig/backpack are the medium
+    // tier, so old saves and worn containers keep working unchanged.
+    // Dimensions come from item_sizes.json "containers"; the numbers here
+    // are registration fallbacks only.
+    public static final RegistryObject<Item> CHEST_RIG_SMALL = ITEMS.register("chest_rig_small", () -> new ContainerItem("chest_rig_small", 6, 3, false));
     public static final RegistryObject<Item> CHEST_RIG = ITEMS.register("chest_rig", () -> new ContainerItem("chest_rig", 8, 4, false));
+    public static final RegistryObject<Item> CHEST_RIG_LARGE = ITEMS.register("chest_rig_large", () -> new ContainerItem("chest_rig_large", 9, 5, false));
+    public static final RegistryObject<Item> BACKPACK_SMALL = ITEMS.register("backpack_small", () -> new ContainerItem("backpack_small", 7, 5, false));
     public static final RegistryObject<Item> BACKPACK = ITEMS.register("backpack", () -> new ContainerItem("backpack", 10, 7, false));
+    public static final RegistryObject<Item> BACKPACK_LARGE = ITEMS.register("backpack_large", () -> new ContainerItem("backpack_large", 10, 8, false));
     public static final RegistryObject<Item> SECURE_POUCH = ITEMS.register("secure_pouch", () -> new ContainerItem("secure_pouch", 4, 3, true));
     public static final RegistryObject<Item> MAGAZINE = ITEMS.register("magazine", MagazineItem::new);
     public static final RegistryObject<Item> BLANK_MAGAZINE = ITEMS.register("blank_magazine", BlankMagazineItem::new);
@@ -49,6 +57,8 @@ public class TarkovTacz {
     public static final RegistryObject<Item> CMS = ITEMS.register("cms", MedicalItems.CmsItem::new);
     public static final RegistryObject<MenuType<GridMenu>> GRID_MENU = MENUS.register("grid", () -> IForgeMenuType.create(GridMenu::new));
     public static final RegistryObject<MenuType<ChestGridMenu>> CHEST_MENU = MENUS.register("chest_grid", () -> IForgeMenuType.create(ChestGridMenu::new));
+    public static final RegistryObject<MenuType<com.nekoyukke.tarkovtacz.grid.LoadoutMenu>> LOADOUT_MENU =
+        MENUS.register("loadout", () -> IForgeMenuType.create(com.nekoyukke.tarkovtacz.grid.LoadoutMenu::new));
     public static final RegistryObject<RecipeSerializer<MagUpgradeRecipe>> MAG_UPGRADE_SERIALIZER =
         SERIALIZERS.register("mag_upgrade", MagUpgradeRecipe.Serializer::new);
     public static final RegistryObject<RecipeSerializer<MagCraftRecipe>> MAG_CRAFT_SERIALIZER =
@@ -57,7 +67,9 @@ public class TarkovTacz {
         .title(Component.translatable("itemGroup.tarkovtacz"))
         .icon(() -> new ItemStack(BACKPACK.get()))
         .displayItems((params, out) -> {
-            out.accept(CHEST_RIG.get()); out.accept(BACKPACK.get()); out.accept(SECURE_POUCH.get());
+            out.accept(CHEST_RIG_SMALL.get()); out.accept(CHEST_RIG.get()); out.accept(CHEST_RIG_LARGE.get());
+            out.accept(BACKPACK_SMALL.get()); out.accept(BACKPACK.get()); out.accept(BACKPACK_LARGE.get());
+            out.accept(SECURE_POUCH.get());
             out.accept(CLEANING_KIT.get()); out.accept(BLANK_MAGAZINE.get());
             out.accept(BANDAGE.get()); out.accept(TOURNIQUET.get()); out.accept(SPLINT.get()); out.accept(PAINKILLER.get()); out.accept(MEDKIT.get()); out.accept(CMS.get());
             for (String fam : List.of("stanag", "ak762", "ak545", "ak556", "sr25", "scarh", "fal", "g3",
@@ -104,7 +116,12 @@ public class TarkovTacz {
                 Events.applyMedicalConfig();
                 var server = net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer();
                 if (server != null)
-                    for (var sp : server.getPlayerList().getPlayers()) Events.syncStatus(sp);
+                    for (var sp : server.getPlayerList().getPlayers()) {
+                        // Overhaul switched off live: pockets must not strand items.
+                        if (!com.nekoyukke.tarkovtacz.player.Loadout.overhaulEnabled())
+                            Events.evacuatePockets(sp);
+                        Events.syncStatus(sp);
+                    }
             } catch (Exception ignored) { /* config not ready yet; login applies it */ }
         });
         net.minecraftforge.common.MinecraftForge.EVENT_BUS.register(Events.class);

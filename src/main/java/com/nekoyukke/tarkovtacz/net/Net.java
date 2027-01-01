@@ -10,7 +10,7 @@ import net.minecraftforge.network.*;
 import net.minecraftforge.network.simple.SimpleChannel;
 
 public final class Net {
-    private static final String VERSION = "7";
+    private static final String VERSION = "8";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
         new ResourceLocation(TarkovTacz.MODID, "main"), () -> VERSION, VERSION::equals, VERSION::equals);
     private Net() {}
@@ -26,6 +26,8 @@ public final class Net {
         CHANNEL.registerMessage(id++, StatusSync.class, StatusSync::encode, StatusSync::decode, StatusSync::handle);
         CHANNEL.registerMessage(id++, MagazineNamesSync.class, MagazineNamesSync::encode, MagazineNamesSync::decode, MagazineNamesSync::handle);
         CHANNEL.registerMessage(id++, ItemSizesSync.class, ItemSizesSync::encode, ItemSizesSync::decode, ItemSizesSync::handle);
+        CHANNEL.registerMessage(id++, LoadoutClick.class, LoadoutClick::encode, LoadoutClick::decode, LoadoutClick::handle);
+        CHANNEL.registerMessage(id++, OpenLoadout.class, (m, b) -> {}, b -> new OpenLoadout(), OpenLoadout::handle);
     }
     public static void sendTypes(ServerPlayer p, String json) {
         if (json == null || json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
@@ -136,6 +138,31 @@ public final class Net {
             ctx.get().setPacketHandled(true);
         }
     }
+    /** Loadout grid section click intent (server validates everything). */
+    public record LoadoutClick(int section, int x, int y, boolean rotated, boolean shift) {
+        void encode(FriendlyByteBuf b) { b.writeVarInt(section); b.writeVarInt(x); b.writeVarInt(y); b.writeBoolean(rotated); b.writeBoolean(shift); }
+        static LoadoutClick decode(FriendlyByteBuf b) { return new LoadoutClick(b.readVarInt(), b.readVarInt(), b.readVarInt(), b.readBoolean(), b.readBoolean()); }
+        static void handle(LoadoutClick m, java.util.function.Supplier<NetworkEvent.Context> ctx) {
+            ctx.get().enqueueWork(() -> {
+                ServerPlayer p = ctx.get().getSender();
+                if (validSender(p, false) && clickAllowed(p)
+                        && p.containerMenu instanceof com.nekoyukke.tarkovtacz.grid.LoadoutMenu menu)
+                    menu.handleSectionClick(m.section(), m.x(), m.y(), m.rotated(), m.shift());
+            });
+            ctx.get().setPacketHandled(true);
+        }
+    }
+    /** Client pressed the inventory key and the overhaul is on: open the
+     *  loadout menu instead of the vanilla inventory screen. */
+    public record OpenLoadout() {
+        static void handle(OpenLoadout m, java.util.function.Supplier<NetworkEvent.Context> ctx) {
+            ctx.get().enqueueWork(() -> {
+                ServerPlayer p = ctx.get().getSender();
+                if (validSender(p, true)) com.nekoyukke.tarkovtacz.Events.openLoadout(p);
+            });
+            ctx.get().setPacketHandled(true);
+        }
+    }
     public record MagCheck() {
         static void handle(MagCheck m, java.util.function.Supplier<NetworkEvent.Context> ctx) {
             ctx.get().enqueueWork(() -> { ServerPlayer p = ctx.get().getSender(); if (validSender(p, true)) TarkovTacz.magCheck(p); });
@@ -181,12 +208,18 @@ public final class Net {
         net.minecraft.world.item.ItemStack.EMPTY;
     public static volatile net.minecraft.world.item.ItemStack clientEquippedBackpack =
         net.minecraft.world.item.ItemStack.EMPTY;
+    public static volatile boolean clientInventoryOverhaul = false;
+    public static volatile boolean clientWeaponSlots = false;
+    public static volatile net.minecraft.world.item.ItemStack clientPockets =
+        net.minecraft.world.item.ItemStack.EMPTY;
     public record StatusSync(float weightKg, float[] hp, int bleedMask, int fractureMask, int heavyBleedMask,
                              boolean inPain, int painkillerTicks,
                              float softKg, float hardKg, float medkitHeal, int medkitMaxCharges,
                              int painkillerDurationTicks,
                              boolean rigChanged, net.minecraft.world.item.ItemStack rig,
-                             boolean backpackChanged, net.minecraft.world.item.ItemStack backpack) {
+                             boolean backpackChanged, net.minecraft.world.item.ItemStack backpack,
+                             boolean inventoryOverhaul, boolean weaponSlots,
+                             boolean pocketsChanged, net.minecraft.world.item.ItemStack pockets) {
         void encode(FriendlyByteBuf b) {
             b.writeFloat(weightKg);
             for (int i = 0; i < 7; i++) b.writeFloat(hp != null && i < hp.length ? hp[i] : 0);
@@ -198,6 +231,9 @@ public final class Net {
             b.writeItem(rig == null ? net.minecraft.world.item.ItemStack.EMPTY : rig);
             b.writeBoolean(backpackChanged);
             b.writeItem(backpack == null ? net.minecraft.world.item.ItemStack.EMPTY : backpack);
+            b.writeBoolean(inventoryOverhaul); b.writeBoolean(weaponSlots);
+            b.writeBoolean(pocketsChanged);
+            b.writeItem(pockets == null ? net.minecraft.world.item.ItemStack.EMPTY : pockets);
         }
         static StatusSync decode(FriendlyByteBuf b) {
             float w = b.readFloat(); float[] hp = new float[7];
@@ -210,8 +246,11 @@ public final class Net {
             var rig = b.readItem();
             boolean backpackChanged = b.readBoolean();
             var backpack = b.readItem();
+            boolean overhaul = b.readBoolean(), weaponSlots = b.readBoolean();
+            boolean pocketsChanged = b.readBoolean();
+            var pockets = b.readItem();
             return new StatusSync(w, hp, bleed, fracture, heavy, inPain, pain, soft, hard, heal, charges, duration,
-                rigChanged, rig, backpackChanged, backpack);
+                rigChanged, rig, backpackChanged, backpack, overhaul, weaponSlots, pocketsChanged, pockets);
         }
         static void handle(StatusSync m, java.util.function.Supplier<NetworkEvent.Context> ctx) {
             ctx.get().enqueueWork(() -> {
@@ -225,6 +264,9 @@ public final class Net {
                     clientPainkillerDurationTicks = m.painkillerDurationTicks();
                     if (m.rigChanged()) clientEquippedRig = m.rig();
                     if (m.backpackChanged()) clientEquippedBackpack = m.backpack();
+                    clientInventoryOverhaul = m.inventoryOverhaul();
+                    clientWeaponSlots = m.weaponSlots();
+                    if (m.pocketsChanged()) clientPockets = m.pockets();
                 }
             });
             ctx.get().setPacketHandled(true);

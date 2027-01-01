@@ -322,6 +322,18 @@ def chunk(tag, data):
     )
 
 
+# Size variants (v1.6.0): same silhouette family, palette shifts so the
+# tier reads at a glance (small = lighter/faded, large = darker/heavier).
+def _variant(base, **palette_overrides):
+    palette, grid = SPRITES[base]
+    merged = dict(palette); merged.update(palette_overrides)
+    return (merged, grid)
+
+SPRITES["backpack_small"] = _variant("backpack", G="#7d9260", L="#9db37c", F="#63784a", P="#6d8156")
+SPRITES["backpack_large"] = _variant("backpack", G="#43552f", L="#5d7345", F="#37482a", P="#3e4f30", B="#e0b84e")
+SPRITES["chest_rig_small"] = _variant("chest_rig", T="#b3a075", L="#cfbc8d", P="#a08c5c")
+SPRITES["chest_rig_large"] = _variant("chest_rig", T="#7d6c44", L="#9a8659", P="#6f5c36", B="#e0b84e")
+
 def parse_hex(colour):
     return bytes(int(colour[i:i + 2], 16) for i in (1, 3, 5)) + b"\xff"
 

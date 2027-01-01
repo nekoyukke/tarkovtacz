@@ -6,6 +6,7 @@ import com.nekoyukke.tarkovtacz.gun.*;
 import com.nekoyukke.tarkovtacz.item.*;
 import com.nekoyukke.tarkovtacz.health.BodyHealth;
 import com.nekoyukke.tarkovtacz.player.PlayerData;
+import com.nekoyukke.tarkovtacz.player.Loadout;
 import com.nekoyukke.tarkovtacz.weight.Weights;
 import com.tacz.guns.api.TimelessAPI;
 import com.tacz.guns.api.event.common.*;
@@ -627,6 +628,7 @@ public final class Events {
         long now = now();
         if ((now + player.getId()) % 10 == 0) checkArcanaSwitch(player.getMainHandItem());
         processStarter(player);
+        processLoadout(player, now);
         processMagCheck(player, now);
         processWeightAndBody(player, now);
         if (player.containerMenu instanceof ChestGridMenu chestMenu) {
@@ -771,6 +773,11 @@ public final class Events {
         // is carried-only (not equippable), so no interaction with pouch keep.
         for (ItemStack worn : PlayerData.extractAllForDeath(player))
             e.getDrops().add(new ItemEntity(player.level(), player.getX(), player.getY(), player.getZ(), worn));
+        // Pocket contents drop like inventory (this event does not fire
+        // under keepInventory, which is exactly the desired behavior).
+        // Raw unknown-item entries stay stored and move to the clone.
+        for (ItemStack s : Loadout.extractPockets(player))
+            e.getDrops().add(new ItemEntity(player.level(), player.getX(), player.getY(), player.getZ(), s));
         if (!Config.SECURE_POUCH_KEEP.get()) return;
         List<ItemStack> pouches = new ArrayList<>();
         e.getDrops().removeIf(drop -> {
@@ -799,6 +806,8 @@ public final class Events {
             .getBoolean(net.minecraft.world.level.GameRules.RULE_KEEPINVENTORY);
         for (ItemStack leftover : PlayerData.handleClone(e.getOriginal(), e.getEntity(), e.isWasDeath(), keepInv))
             TarkovTacz.giveOrDrop(e.getEntity(), leftover);
+        for (ItemStack leftover : Loadout.handleClonePockets(e.getOriginal(), e.getEntity(), e.isWasDeath(), keepInv))
+            TarkovTacz.giveOrDrop(e.getEntity(), leftover);
         if (e.isWasDeath()) BodyHealth.clear(e.getEntity()); // fresh body on respawn
         else { // dimension return: carry body state over explicitly
             BodyHealth body = BodyHealth.load(e.getOriginal());
@@ -820,6 +829,8 @@ public final class Events {
     public static void onLogin(PlayerEvent.PlayerLoggedInEvent e) {
         if (e.getEntity() instanceof ServerPlayer sp) {
             restorePouchStash(sp); // pouch stashed on disconnect/menu close
+            if (!Loadout.overhaulEnabled()) evacuatePockets(sp);
+            else processLoadout(sp, now(), true);
             if (AmmoTypes.sourceJson() != null)
                 com.nekoyukke.tarkovtacz.net.Net.sendTypes(sp, AmmoTypes.sourceJson());
             if (MagazineNames.sourceJson() != null)
@@ -1162,6 +1173,8 @@ public final class Events {
         MedicalItems.cmsCapMin = Config.CMS_CAP_MIN.get();
         MedicalItems.cmsCapMax = Config.CMS_CAP_MAX.get();
         Weights.setOverrides(new ArrayList<>(Config.WEIGHT_OVERRIDES.get()));
+        Weights.containerWeightBaseKg = Config.CONTAINER_WEIGHT_BASE.get();
+        Weights.containerWeightPerCellKg = Config.CONTAINER_WEIGHT_PER_CELL.get();
     }
     private static Weights.PenaltyParams penaltyParams() {
         return new Weights.PenaltyParams(Config.WEIGHT_SOFT_LIMIT.get(), Config.WEIGHT_HARD_LIMIT.get(),
@@ -1172,6 +1185,7 @@ public final class Events {
         double kg = Weights.totalWeightKg(player);
         kg += Weights.weightOf(player.containerMenu.getCarried());
         for (ItemStack worn : PlayerData.equippedStacks(player)) kg += Weights.weightOf(worn);
+        for (ItemStack s : Loadout.pocketContents(player)) kg += Weights.weightOf(s);
         return kg;
     }
     private static double armReloadFactor(ServerPlayer player) {
@@ -1198,11 +1212,14 @@ public final class Events {
         // (status syncs can fire every 10 ticks while bleeding/on PK).
         ItemStack rig = PlayerData.get(player, PlayerData.EquipSlot.RIG);
         ItemStack backpack = PlayerData.get(player, PlayerData.EquipSlot.BACKPACK);
+        ItemStack pockets = Loadout.pocketsStack(player);
         String[] snapshot = {rig.isEmpty() ? "" : rig.save(new net.minecraft.nbt.CompoundTag()).toString(),
-                             backpack.isEmpty() ? "" : backpack.save(new net.minecraft.nbt.CompoundTag()).toString()};
+                             backpack.isEmpty() ? "" : backpack.save(new net.minecraft.nbt.CompoundTag()).toString(),
+                             pockets.save(new net.minecraft.nbt.CompoundTag()).toString()};
         String[] last = LAST_EQUIP_SNAPSHOT.put(player.getUUID(), snapshot);
         boolean rigChanged = last == null || !last[0].equals(snapshot[0]);
         boolean backpackChanged = last == null || !last[1].equals(snapshot[1]);
+        boolean pocketsChanged = last == null || last.length < 3 || !last[2].equals(snapshot[2]);
         com.nekoyukke.tarkovtacz.net.Net.sendStatus(player,
             new com.nekoyukke.tarkovtacz.net.Net.StatusSync(kg, hp, bleed, fracture, heavyBleed,
                 limbEnabled && body.inPain(),
@@ -1211,7 +1228,9 @@ public final class Events {
                 Config.MEDKIT_HEAL.get().floatValue(), Config.MEDKIT_CHARGES.get(),
                 Config.PAINKILLER_TICKS.get(),
                 rigChanged, rigChanged ? rig : ItemStack.EMPTY,
-                backpackChanged, backpackChanged ? backpack : ItemStack.EMPTY));
+                backpackChanged, backpackChanged ? backpack : ItemStack.EMPTY,
+                Loadout.overhaulEnabled(), Loadout.weaponSlotsEnabled(),
+                pocketsChanged, pocketsChanged ? pockets : ItemStack.EMPTY));
     }
     private static void processWeightAndBody(ServerPlayer player, long now) {
         if ((now + player.getId()) % 10 != 0) return;
@@ -1482,6 +1501,142 @@ public final class Events {
             worn.getHoverName()),
             buf -> { buf.writeEnum(net.minecraft.world.InteractionHand.MAIN_HAND); buf.writeUUID(uuid);
                      buf.writeVarInt(ci.cols()); buf.writeVarInt(ci.rows()); buf.writeByte(ordinal); });
+    }
+
+
+    // ---------- v1.6.0 loadout (inventory overhaul / weapon slots) ----------
+    public static void openLoadout(ServerPlayer player) {
+        if (!Loadout.overhaulEnabled() || !Config.ENABLE_GRID.get()) return;
+        int[][] dims = LoadoutMenu.dimsFor(player);
+        net.minecraftforge.network.NetworkHooks.openScreen(player,
+            new net.minecraft.world.SimpleMenuProvider(
+                (id, inv, p) -> new LoadoutMenu(id, inv, dims),
+                Component.translatable("screen.tarkovtacz.loadout")),
+            buf -> LoadoutMenu.writeDims(buf, dims));
+    }
+    /** Overhaul turned off: pocket contents return to the vanilla
+     *  inventory (or drop when full) so nothing is stranded invisible. */
+    public static void evacuatePockets(ServerPlayer player) {
+        for (ItemStack s : Loadout.extractPockets(player))
+            TarkovTacz.giveOrDrop(player, s);
+    }
+    /** Insert into pockets -> worn rig -> worn backpack. Returns leftover
+     *  count. Container items never nest. Worn containers are skipped when
+     *  equip is disabled (inert storage). */
+    private static int insertIntoLoadoutGrids(ServerPlayer player, ItemStack stack) {
+        if (stack.isEmpty() || stack.getItem() instanceof ContainerItem) return stack.getCount();
+        ItemStack moving = stack.copy();
+        int[] dims = Loadout.pocketDims();
+        ItemStack pockets = Loadout.pocketsStack(player);
+        int leftover = GridStore.insert(pockets, dims[0], dims[1], moving);
+        if (leftover < moving.getCount()) {
+            Loadout.setPocketsStack(player, pockets);
+            moving.setCount(leftover);
+        }
+        if (moving.isEmpty()) return 0;
+        if (Config.ENABLE_EQUIP.get()) {
+            for (PlayerData.EquipSlot slot : PlayerData.EquipSlot.values()) {
+                ItemStack worn = PlayerData.get(player, slot);
+                if (PlayerData.slotOf(worn) != slot) continue;
+                ContainerItem ci = (ContainerItem) worn.getItem();
+                GridStore.sanitize(worn, ci.cols(), ci.rows(), s -> TarkovTacz.giveOrDrop(player, s));
+                leftover = GridStore.insert(worn, ci.cols(), ci.rows(), moving);
+                if (leftover < moving.getCount()) {
+                    if (!PlayerData.set(player, slot, worn)) continue;
+                    moving.setCount(leftover);
+                    if (moving.isEmpty()) return 0;
+                }
+            }
+        }
+        return moving.getCount();
+    }
+    /** Re-file a stack that does not belong in its hotbar slot: fitting
+     *  empty weapon slot first (guns), then grids, then main overflow.
+     *  Returns the stack to leave in the slot (EMPTY when fully moved). */
+    private static ItemStack relocateFromHotbar(ServerPlayer player, ItemStack stack) {
+        if (Loadout.isGun(stack)) {
+            for (int slot : new int[]{Loadout.PRIMARY_1, Loadout.PRIMARY_2, Loadout.SIDEARM}) {
+                if (player.getInventory().getItem(slot).isEmpty()
+                        && Loadout.fitsWeaponSlot(slot, stack)) {
+                    player.getInventory().setItem(slot, stack.copy());
+                    return ItemStack.EMPTY;
+                }
+            }
+        }
+        int leftover = insertIntoLoadoutGrids(player, stack);
+        if (leftover == 0) return ItemStack.EMPTY;
+        ItemStack rest = stack.copy(); rest.setCount(leftover);
+        // main overflow fallback (visible in the loadout screen)
+        for (int i = Loadout.MAIN_FIRST; i <= Loadout.MAIN_LAST && !rest.isEmpty(); i++) {
+            ItemStack cur = player.getInventory().getItem(i);
+            if (cur.isEmpty()) {
+                int put = Math.min(rest.getCount(), rest.getMaxStackSize());
+                ItemStack copy = rest.copy(); copy.setCount(put);
+                player.getInventory().setItem(i, copy);
+                rest.shrink(put);
+            } else if (ItemStack.isSameItemSameTags(cur, rest)) {
+                int add = GunState.mergeAmount(rest.getCount(), cur.getCount(), cur.getMaxStackSize());
+                cur.grow(add); rest.shrink(add);
+            }
+        }
+        return rest; // still homeless: stays in the hotbar slot, retried later
+    }
+    private static void processLoadout(ServerPlayer player, long now) {
+        processLoadout(player, now, false);
+    }
+    /**
+     * Enforcement + migration, every 10 ticks, only with no menu open (so
+     * it never fights a chest/grid/loadout screen or another mod's GUI;
+     * foreign insertions are re-filed after the screen closes).
+     * Creative/spectator are exempt. Nothing is ever deleted: items that
+     * fit nowhere stay exactly where they are.
+     */
+    private static void processLoadout(ServerPlayer player, long now, boolean force) {
+        if (!force && (now + player.getId()) % 10 != 0) return;
+        boolean overhaul = Loadout.overhaulEnabled();
+        boolean weapons = Loadout.weaponSlotsEnabled();
+        if (!overhaul && !weapons) return;
+        if (!player.isAlive() || player.isSpectator() || player.getAbilities().instabuild) return;
+        if (player.containerMenu != player.inventoryMenu) return;
+        boolean changed = false;
+        var inv = player.getInventory();
+        if (weapons) {
+            for (int slot = 0; slot <= Loadout.QUICK_LAST; slot++) {
+                ItemStack s = inv.getItem(slot);
+                if (s.isEmpty()) continue;
+                boolean ok = Loadout.isWeaponSlot(slot)
+                    ? Loadout.fitsWeaponSlot(slot, s)
+                    : Loadout.fitsQuickSlot(s);
+                if (!ok) {
+                    ItemStack rest = relocateFromHotbar(player, s);
+                    if (rest.getCount() != s.getCount() || rest.isEmpty() != s.isEmpty()) {
+                        inv.setItem(slot, rest);
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if (overhaul) {
+            for (int i = Loadout.MAIN_FIRST; i <= Loadout.MAIN_LAST; i++) {
+                ItemStack s = inv.getItem(i);
+                if (s.isEmpty() || s.getItem() instanceof ContainerItem) continue;
+                int leftover = insertIntoLoadoutGrids(player, s);
+                if (leftover < s.getCount()) {
+                    if (leftover == 0) inv.setItem(i, ItemStack.EMPTY);
+                    else s.setCount(leftover);
+                    changed = true;
+                }
+            }
+            var data = persistentData(player);
+            if (!data.getBoolean("tarkovtacz_loadout_seen")) {
+                data.putBoolean("tarkovtacz_loadout_seen", true);
+                msg(player, "msg.tarkovtacz.loadout_migrated");
+            }
+        }
+        if (changed) {
+            inv.setChanged();
+            syncStatus(player);
+        }
     }
 
     // ---------- chest grid ----------

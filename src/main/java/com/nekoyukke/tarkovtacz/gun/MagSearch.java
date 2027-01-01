@@ -70,7 +70,7 @@ public final class MagSearch {
         }
     }
 
-    public enum LocationKind { INVENTORY_SLOT, OFFHAND, CARRIED_CONTAINER, EQUIPPED_CONTAINER }
+    public enum LocationKind { INVENTORY_SLOT, POCKETS, OFFHAND, CARRIED_CONTAINER, EQUIPPED_CONTAINER }
 
     /**
      * A magazine plus where it lives. snapshot is a copy taken at search
@@ -111,9 +111,10 @@ public final class MagSearch {
     private static int priority(LocationKind kind, PlayerData.EquipSlot slot) {
         return switch (kind) {
             case INVENTORY_SLOT -> 0;
-            case OFFHAND -> 1;
-            case EQUIPPED_CONTAINER -> slot == PlayerData.EquipSlot.RIG ? 2 : 4;
-            case CARRIED_CONTAINER -> slot == PlayerData.EquipSlot.RIG ? 3 : 5;
+            case POCKETS -> 1;
+            case OFFHAND -> 2;
+            case EQUIPPED_CONTAINER -> slot == PlayerData.EquipSlot.RIG ? 3 : 5;
+            case CARRIED_CONTAINER -> slot == PlayerData.EquipSlot.RIG ? 4 : 6;
         };
     }
 
@@ -133,6 +134,17 @@ public final class MagSearch {
         int offScore = score(player.getOffhandItem(), prof, caliber, allowEmpty);
         if (offScore >= 0) out.add(new Candidate(LocationKind.OFFHAND, -1, null, null, -1,
             player.getOffhandItem(), offScore, priority(LocationKind.OFFHAND, null), order[0]++));
+        // Pockets (v1.6.0) are always searched, like inventory slots.
+        {
+            ItemStack pockets = com.nekoyukke.tarkovtacz.player.Loadout.pocketsStack(player);
+            List<GridStore.Placement> placements = GridStore.load(pockets);
+            for (int i = 0; i < placements.size(); i++) {
+                ItemStack s = placements.get(i).stack;
+                int n = score(s, prof, caliber, allowEmpty);
+                if (n >= 0) out.add(new Candidate(LocationKind.POCKETS, -1, null, null, i,
+                    s, n, priority(LocationKind.POCKETS, null), order[0]++));
+            }
+        }
         if (scope.includesCarried()) {
             for (int i = 0; i < items.size(); i++)
                 scanContainer(player, items.get(i), LocationKind.CARRIED_CONTAINER, i, prof, caliber, allowEmpty, out, order);
@@ -226,6 +238,17 @@ public final class MagSearch {
                 player.getInventory().setChanged();
                 return current;
             }
+            case POCKETS -> {
+                ItemStack pockets = com.nekoyukke.tarkovtacz.player.Loadout.pocketsStack(player);
+                List<GridStore.Placement> placements = GridStore.load(pockets);
+                int i = c.placementIndex();
+                if (i < 0 || i >= placements.size()) return ItemStack.EMPTY;
+                if (!matches(placements.get(i).stack, c.snapshot())) return ItemStack.EMPTY;
+                ItemStack removed = placements.remove(i).stack;
+                GridStore.save(pockets, placements);
+                com.nekoyukke.tarkovtacz.player.Loadout.setPocketsStack(player, pockets);
+                return removed;
+            }
             case OFFHAND -> {
                 ItemStack current = player.getOffhandItem();
                 if (!matches(current, c.snapshot())) return ItemStack.EMPTY;
@@ -303,7 +326,18 @@ public final class MagSearch {
      */
     public static ReturnResult returnMagazine(ServerPlayer player, ItemStack mag, Scope scope) {
         if (mag == null || mag.isEmpty()) return ReturnResult.INVENTORY;
-        if (player.getInventory().add(mag) || mag.isEmpty()) return ReturnResult.INVENTORY;
+        // Overhaul: magazines belong in pockets/rig, not loose in the
+        // vanilla inventory (which would also risk landing in a weapon slot).
+        if (com.nekoyukke.tarkovtacz.player.Loadout.overhaulEnabled()) {
+            int[] dims = com.nekoyukke.tarkovtacz.player.Loadout.pocketDims();
+            ItemStack pockets = com.nekoyukke.tarkovtacz.player.Loadout.pocketsStack(player);
+            int leftover = GridStore.insert(pockets, dims[0], dims[1], mag);
+            if (leftover < mag.getCount()) {
+                com.nekoyukke.tarkovtacz.player.Loadout.setPocketsStack(player, pockets);
+                if (leftover == 0) return ReturnResult.INVENTORY;
+                mag.setCount(leftover);
+            }
+        } else if (player.getInventory().add(mag) || mag.isEmpty()) return ReturnResult.INVENTORY;
         if (scope.includesEquipped()) {
             for (PlayerData.EquipSlot slot : PlayerData.EquipSlot.values()) {
                 ItemStack container = PlayerData.get(player, slot);
@@ -334,6 +368,9 @@ public final class MagSearch {
                 }
             }
         }
+        if (com.nekoyukke.tarkovtacz.player.Loadout.overhaulEnabled()
+                && (player.getInventory().add(mag) || mag.isEmpty()))
+            return ReturnResult.INVENTORY;
         if (player.getOffhandItem().isEmpty()) {
             player.setItemSlot(EquipmentSlot.OFFHAND, mag);
             player.getInventory().setChanged();
@@ -352,6 +389,17 @@ public final class MagSearch {
      */
     public static boolean hasReturnSpace(ServerPlayer player, ItemStack mag, Scope scope, Candidate freeing) {
         if (mag == null || mag.isEmpty()) return true;
+        if (com.nekoyukke.tarkovtacz.player.Loadout.overhaulEnabled()) {
+            int[] dims = com.nekoyukke.tarkovtacz.player.Loadout.pocketDims();
+            ItemStack pockets = com.nekoyukke.tarkovtacz.player.Loadout.pocketsStack(player);
+            List<GridStore.Placement> placements = GridStore.load(pockets);
+            if (freeing != null && freeing.kind() == LocationKind.POCKETS
+                    && freeing.placementIndex() >= 0 && freeing.placementIndex() < placements.size())
+                placements.remove(freeing.placementIndex());
+            int[] size = ItemSizes.sizeOf(mag);
+            if (GridMath.findSpot(dims[0], dims[1], GridStore.rects(placements), size[0], size[1]) != null)
+                return true;
+        }
         if (player.getInventory().getFreeSlot() >= 0) return true;
         if (player.getOffhandItem().isEmpty()) return true;
         if (freeing != null && (freeing.kind() == LocationKind.INVENTORY_SLOT

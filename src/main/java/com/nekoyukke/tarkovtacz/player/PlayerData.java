@@ -78,8 +78,9 @@ public final class PlayerData {
         if (!(stack.getItem() instanceof ContainerItem ci) || ci.secure) return null;
         ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
         if (id == null || !TarkovTacz.MODID.equals(id.getNamespace())) return null;
+        // Size variants share their kind's slot (chest_rig_small/large -> RIG).
         for (EquipSlot slot : EquipSlot.values())
-            if (slot.itemPath.equals(id.getPath())) return slot;
+            if (slot.key.equals(ci.equipKind)) return slot;
         return null;
     }
     public static boolean isEquippable(ItemStack stack) { return slotOf(stack) != null; }

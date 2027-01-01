@@ -5,6 +5,9 @@ import com.nekoyukke.tarkovtacz.grid.*;
 import com.nekoyukke.tarkovtacz.health.BodyHealth;
 import com.nekoyukke.tarkovtacz.weight.Weights;
 import com.nekoyukke.tarkovtacz.gun.*;
+import com.nekoyukke.tarkovtacz.item.ContainerItem;
+import com.nekoyukke.tarkovtacz.player.Loadout;
+import com.nekoyukke.tarkovtacz.player.PlayerData;
 import org.junit.jupiter.api.Test;
 import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -13,6 +16,11 @@ class LogicTest {
     @org.junit.jupiter.api.BeforeAll static void bootstrap() {
         net.minecraft.SharedConstants.tryDetectVersion();
         net.minecraft.server.Bootstrap.bootStrap();
+        // Bootstrap wraps stdout/stderr in LoggedPrintStream; with the
+        // simple logger writing back to the console that recurses forever
+        // on the first log line (e.g. Forge config-not-loaded warnings).
+        System.setOut(new java.io.PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out), true));
+        System.setErr(new java.io.PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.err), true));
     }
     @Test void gridCollisionAndBounds() {
         var occ = List.of(new GridMath.Rect(0, 0, 5, 2));
@@ -1260,5 +1268,77 @@ class LogicTest {
         GunState.setQueue(mag, rounds);
         GunState.setQueueExact(mag, List.of());
         assertEquals(0, GunState.queueSize(mag));
+    }
+
+    // ---------- v1.6.0 loadout ----------
+    @Test void weaponSlotTypeRules() {
+        var primary = List.of("rifle", "dmr", "sniper", "shotgun", "mg", "smg", "rpg");
+        var sidearm = List.of("pistol", "smg");
+        assertTrue(Loadout.fitsWeaponSlot(Loadout.PRIMARY_1, "rifle", primary, sidearm));
+        assertTrue(Loadout.fitsWeaponSlot(Loadout.PRIMARY_2, "pistol", primary, sidearm)); // sidearm type may ride primary
+        assertTrue(Loadout.fitsWeaponSlot(Loadout.SIDEARM, "pistol", primary, sidearm));
+        assertTrue(Loadout.fitsWeaponSlot(Loadout.SIDEARM, "smg", primary, sidearm));
+        assertFalse(Loadout.fitsWeaponSlot(Loadout.SIDEARM, "rifle", primary, sidearm));
+        assertFalse(Loadout.fitsWeaponSlot(Loadout.SIDEARM, "sniper", primary, sidearm));
+        // unknown type: primary only, never guessed as sidearm
+        assertTrue(Loadout.fitsWeaponSlot(Loadout.PRIMARY_1, null, primary, sidearm));
+        assertFalse(Loadout.fitsWeaponSlot(Loadout.SIDEARM, null, primary, sidearm));
+        // empty primary table = any gun; case-insensitive
+        assertTrue(Loadout.fitsWeaponSlot(Loadout.PRIMARY_1, "RIFLE", List.of(), sidearm));
+        assertFalse(Loadout.fitsWeaponSlot(5, "rifle", primary, sidearm)); // not a weapon slot
+        assertFalse(Loadout.fitsQuickSlot(true, false));
+        assertTrue(Loadout.fitsQuickSlot(true, true));
+        assertTrue(Loadout.fitsQuickSlot(false, false));
+    }
+    @Test void containerSizeVariantsShareEquipSlot() {
+        // slotOf needs the registry namespace check, so assert the kind
+        // mapping the registry items are built with instead.
+        assertEquals("rig", ContainerItem.equipKindOf("chest_rig_small", false));
+        assertEquals("rig", ContainerItem.equipKindOf("chest_rig", false));
+        assertEquals("rig", ContainerItem.equipKindOf("chest_rig_large", false));
+        assertEquals("backpack", ContainerItem.equipKindOf("backpack_small", false));
+        assertEquals("backpack", ContainerItem.equipKindOf("backpack", false));
+        assertEquals("backpack", ContainerItem.equipKindOf("backpack_large", false));
+        assertNull(ContainerItem.equipKindOf("secure_pouch", true));
+    }
+    @Test void containerDimsFromDefaultTable() {
+        String err = ItemSizeConfig.replaceFromJson(ItemSizeConfig.defaultJson());
+        assertNull(err);
+        assertArrayEquals(new int[]{6, 3}, ItemSizeConfig.container("chest_rig_small"));
+        assertArrayEquals(new int[]{8, 4}, ItemSizeConfig.container("chest_rig"));
+        assertArrayEquals(new int[]{9, 5}, ItemSizeConfig.container("chest_rig_large"));
+        assertArrayEquals(new int[]{7, 5}, ItemSizeConfig.container("backpack_small"));
+        assertArrayEquals(new int[]{10, 7}, ItemSizeConfig.container("backpack"));
+        assertArrayEquals(new int[]{10, 8}, ItemSizeConfig.container("backpack_large"));
+        assertArrayEquals(new int[]{4, 2}, ItemSizeConfig.container("pockets"));
+        assertArrayEquals(new int[]{4, 2}, Loadout.pocketDims());
+    }
+    @Test void pocketsGridInsertAndOverflowLeftover() {
+        // Migration insert: what fits goes in, the rest is reported as
+        // leftover (never silently dropped).
+        java.util.function.Function<net.minecraft.world.item.ItemStack, net.minecraft.world.item.ItemStack> oneByOne = st -> {
+            st.getOrCreateTag().putInt("tarkovtacz_dummy_w", 1);
+            st.getOrCreateTag().putInt("tarkovtacz_dummy_h", 1);
+            return st;
+        };
+        var dummy = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.PAPER);
+        var stone = oneByOne.apply(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.STONE, 64));
+        assertEquals(0, GridStore.insert(dummy, 4, 2, stone));
+        var dirt = oneByOne.apply(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIRT, 64));
+        assertEquals(0, GridStore.insert(dummy, 4, 2, dirt));
+        // fill remaining 6 cells, then a new item type must report leftover
+        for (var item : new net.minecraft.world.item.Item[]{
+                net.minecraft.world.item.Items.COBBLESTONE, net.minecraft.world.item.Items.SAND,
+                net.minecraft.world.item.Items.GRAVEL, net.minecraft.world.item.Items.OAK_LOG,
+                net.minecraft.world.item.Items.BIRCH_LOG, net.minecraft.world.item.Items.SPRUCE_LOG}) {
+            assertEquals(0, GridStore.insert(dummy, 4, 2,
+                oneByOne.apply(new net.minecraft.world.item.ItemStack(item, 64))));
+        }
+        var extra = oneByOne.apply(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.GLASS, 10));
+        assertEquals(10, GridStore.insert(dummy, 4, 2, extra));
+        assertEquals(8, GridStore.load(dummy).size());
+        // full stone stack cannot merge and no cell is free: leftover 1
+        assertEquals(1, GridStore.insert(dummy, 4, 2,
+            oneByOne.apply(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.STONE, 1))));
     }
 }

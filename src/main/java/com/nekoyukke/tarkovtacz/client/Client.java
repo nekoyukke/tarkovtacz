@@ -56,10 +56,13 @@ public final class Client {
                     }
                     if (args[0] instanceof ChestGridMenu cm)
                         return new ChestGridScreen(cm, (Inventory) args[1], (Component) args[2]);
+                    if (args[0] instanceof LoadoutMenu lm)
+                        return new LoadoutScreen(lm, (Inventory) args[1], (Component) args[2]);
                     return new GridScreen((GridMenu) args[0], (Inventory) args[1], (Component) args[2]);
                 });
             m.invoke(null, TarkovTacz.GRID_MENU.get(), proxy);
             m.invoke(null, TarkovTacz.CHEST_MENU.get(), proxy);
+            m.invoke(null, TarkovTacz.LOADOUT_MENU.get(), proxy);
             ChestGridScreen.clickSender = (x, y, shift) -> Net.CHANNEL.sendToServer(new Net.ChestClick(x, y, shift));
         } catch (Exception ex) { throw new RuntimeException(ex); }
     }); }
@@ -68,6 +71,18 @@ public final class Client {
             Minecraft mc = Minecraft.getInstance();
             if (mc.player == null || mc.options.hideGui) return;
             drawStatusHud(gui, g, w, h);
+            if (Net.clientWeaponSlots) {
+                // Weapon slot labels above hotbar slots 1/2/3 (primary,
+                // primary, sidearm); quick slots 4-9 need no label.
+                String[] labels = {"1", "2", "3"};
+                int hotbarX = w / 2 - 91;
+                for (int i = 0; i < 3; i++) {
+                    ItemStack s = mc.player.getInventory().getItem(i);
+                    String text = labels[i] + (s.isEmpty() ? " -" : "");
+                    g.drawString(mc.font, text, hotbarX + i * 20 + 2, h - 52,
+                        mc.player.getInventory().selected == i ? 0xFFC9A44A : 0xFF8A94A0, true);
+                }
+            }
             ItemStack gun = mc.player.getMainHandItem();
             if (IGun.getIGunOrNull(gun) == null) return;
             GunState.Round head = GunState.headRound(gun); // head only: no full queue decode per frame
@@ -198,6 +213,17 @@ public final class Client {
             } catch (Exception ignored) { }
         }
     }
+    /** Inventory overhaul: E opens the loadout screen instead of the
+     *  vanilla inventory. The server flag arrives via StatusSync; creative
+     *  inventory is a different screen class and stays vanilla. When the
+     *  overhaul is off this never fires and vanilla behavior is untouched. */
+    @SubscribeEvent public static void onScreenOpening(ScreenEvent.Opening e) {
+        if (!Net.clientInventoryOverhaul) return;
+        if (e.getScreen() instanceof net.minecraft.client.gui.screens.inventory.InventoryScreen) {
+            e.setCanceled(true);
+            Net.CHANNEL.sendToServer(new Net.OpenLoadout());
+        }
+    }
     private static boolean reloadKeyWasDown = false;
     private static long magReloadUntilTick = -1;
     @SubscribeEvent public static void onLogin(net.minecraftforge.client.event.ClientPlayerNetworkEvent.LoggingIn e) {
@@ -212,6 +238,8 @@ public final class Client {
         Net.clientHeavyBleedMask = 0; Net.clientInPain = false;
         Net.clientPainkillerTicks = 0;
         Net.clientEquippedRig = ItemStack.EMPTY; Net.clientEquippedBackpack = ItemStack.EMPTY;
+        Net.clientInventoryOverhaul = false; Net.clientWeaponSlots = false;
+        Net.clientPockets = ItemStack.EMPTY;
         Net.clientMedkitHeal = -1; Net.clientMedkitMaxCharges = -1; Net.clientPainkillerDurationTicks = -1;
     }
     @SubscribeEvent public static void clientTick(TickEvent.ClientTickEvent e) {
@@ -253,6 +281,8 @@ public final class Client {
         java.util.List<ItemStack> pockets = new java.util.ArrayList<>(player.getInventory().items);
         pockets.add(player.getOffhandItem());
         java.util.List<ItemStack> magScan = new java.util.ArrayList<>(pockets);
+        if (Net.clientPockets != null && !Net.clientPockets.isEmpty())
+            for (var pl : GridStore.load(Net.clientPockets)) magScan.add(pl.stack);
         if (scope.includesCarried())
             for (ItemStack s : pockets)
                 if (s.getItem() instanceof com.nekoyukke.tarkovtacz.item.ContainerItem ci && !ci.secure)

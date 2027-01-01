@@ -29,6 +29,10 @@ public final class Config {
     public static final ForgeConfigSpec.DoubleValue SPREAD_ARM, SPREAD_LEG, SPREAD_STOMACH;
     public static final ForgeConfigSpec.DoubleValue CMS_CAP_MIN, CMS_CAP_MAX;
     public static final ForgeConfigSpec.IntValue CMS_USES, CMS_USE_TICKS;
+    // v1.6.0 loadout (containers S/M/L, inventory overhaul, weapon slots)
+    public static final ForgeConfigSpec.BooleanValue ENABLE_INVENTORY_OVERHAUL, ENABLE_WEAPON_SLOTS, QUICK_SLOT_ALLOW_GUNS;
+    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> PRIMARY_WEAPON_TYPES, SIDEARM_WEAPON_TYPES;
+    public static final ForgeConfigSpec.DoubleValue CONTAINER_WEIGHT_BASE, CONTAINER_WEIGHT_PER_CELL;
     /** Client-only spec (tarkovtacz-client.toml). */
     public static final ForgeConfigSpec CLIENT_SPEC;
     public static final ForgeConfigSpec.BooleanValue DISABLE_ARCANA_AMMO_SWITCH_UI;
@@ -165,6 +169,35 @@ public final class Config {
             "Types: muzzle, stock, scope, grip, laser. Keywords match attachment id substrings and win over type.",
             "Example: suppressor=1, stock=0")
             .defineListAllowEmpty("attachmentSizeBonus", List.of("suppressor=1", "silencer=1", "long=1", "barrel=1", "muzzle=0", "stock=0"), o -> o instanceof String);
+        b.pop(); b.push("loadout");
+        ENABLE_INVENTORY_OVERHAUL = b.comment(
+            "Tarkov-style player inventory: E opens the loadout screen (weapon slots,",
+            "pockets grid, worn rig/backpack grids, secure pouch, quick slots).",
+            "The vanilla main inventory becomes a migration overflow: contents are",
+            "gradually re-filed into pockets/rig/backpack and anything that does not",
+            "fit stays visible there instead of vanishing. Turning this off restores",
+            "the vanilla inventory screen and evacuates pockets back to the inventory.")
+            .define("enableInventoryOverhaul", true);
+        ENABLE_WEAPON_SLOTS = b.comment(
+            "Hotbar slots 1/2 are primary weapon slots and slot 3 is the sidearm slot;",
+            "slots 4-9 are quick slots (medical/grenades/tools). Number keys switch",
+            "weapons as in Tarkov. Wrong items are re-filed to pockets/containers,",
+            "never deleted. Independent of enableInventoryOverhaul.")
+            .define("enableWeaponSlots", true);
+        PRIMARY_WEAPON_TYPES = b.comment(
+            "TaCZ gun types allowed in primary weapon slots (sidearm types are also",
+            "allowed there). Empty list = any gun. Unknown gun types are allowed in",
+            "primary slots only.")
+            .defineListAllowEmpty("primaryWeaponTypes",
+                List.of("rifle", "dmr", "sniper", "shotgun", "mg", "smg", "rpg"), o -> o instanceof String);
+        SIDEARM_WEAPON_TYPES = b.comment("TaCZ gun types allowed in the sidearm slot.")
+            .defineListAllowEmpty("sidearmWeaponTypes", List.of("pistol", "smg"), o -> o instanceof String);
+        QUICK_SLOT_ALLOW_GUNS = b.comment("Allow guns in quick slots 4-9 (default: spare guns belong in a grid).")
+            .define("quickSlotAllowGuns", false);
+        CONTAINER_WEIGHT_BASE = b.comment("Empty rig/backpack shell weight, kg (plus per-cell below).")
+            .defineInRange("containerWeightBaseKg", 0.6, 0, 50);
+        CONTAINER_WEIGHT_PER_CELL = b.comment("Rig/backpack shell weight per grid cell, kg; larger containers weigh more.")
+            .defineInRange("containerWeightPerCellKg", 0.02, 0, 5);
         b.pop();
         SPEC = b.build();
     }

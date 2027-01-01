@@ -45,9 +45,29 @@
       10,
       7
     ],
+    "backpack_large": [
+      10,
+      8
+    ],
+    "backpack_small": [
+      7,
+      5
+    ],
     "chest_rig": [
       8,
       4
+    ],
+    "chest_rig_large": [
+      9,
+      5
+    ],
+    "chest_rig_small": [
+      6,
+      3
+    ],
+    "pockets": [
+      4,
+      2
     ],
     "secure_pouch": [
       4,

@@ -1,7 +1,7 @@
 {
  "itemGroup.tarkovtacz": "TaCZ タルコフグリッド",
- "item.tarkovtacz.chest_rig": "チェストリグ",
- "item.tarkovtacz.backpack": "バックパック",
+ "item.tarkovtacz.chest_rig": "チェストリグ（中）",
+ "item.tarkovtacz.backpack": "バックパック（中）",
  "item.tarkovtacz.secure_pouch": "セキュアポーチ",
  "item.tarkovtacz.magazine": "マガジン",
  "item.tarkovtacz.cleaning_kit": "クリーニングキット",
@@ -88,5 +88,19 @@
  "msg.tarkovtacz.tourniquet_used": "%sの重出血を止めた",
  "msg.tarkovtacz.cms_used": "%sを手術した（最大HP %s）",
  "msg.tarkovtacz.no_heavy_bleeding": "重出血していない",
- "msg.tarkovtacz.no_blacked_part": "黒化した部位がない"
+ "msg.tarkovtacz.no_blacked_part": "黒化した部位がない",
+ "item.tarkovtacz.chest_rig_small": "小型チェストリグ",
+ "item.tarkovtacz.chest_rig_large": "大型チェストリグ",
+ "item.tarkovtacz.backpack_small": "小型バックパック",
+ "item.tarkovtacz.backpack_large": "大型バックパック",
+ "screen.tarkovtacz.loadout": "ロードアウト",
+ "screen.tarkovtacz.weapons_quick": "武器 1/2・副武器 3・クイック 4-9",
+ "screen.tarkovtacz.armor": "防具",
+ "screen.tarkovtacz.crafting": "クラフト",
+ "screen.tarkovtacz.overflow": "オーバーフロー（移行用）",
+ "screen.tarkovtacz.pockets": "ポケット",
+ "screen.tarkovtacz.rig": "チェストリグ",
+ "screen.tarkovtacz.backpack": "バックパック",
+ "screen.tarkovtacz.pouch": "セキュアポーチ",
+ "msg.tarkovtacz.loadout_migrated": "インベントリをタルコフ式に移行した（Eキーでロードアウト）"
 }
