@@ -39,10 +39,14 @@ public final class Loadout {
     public static final int MAIN_FIRST = 9, MAIN_LAST = 35;
 
     public static boolean overhaulEnabled() {
+        if (com.nekoyukke.tarkovtacz.net.Net.useSyncedConfig())
+            return com.nekoyukke.tarkovtacz.net.Net.clientInventoryOverhaul;
         try { return Config.ENABLE_INVENTORY_OVERHAUL.get() && Config.ENABLE_GRID.get(); }
         catch (RuntimeException e) { return false; } // config not loaded yet
     }
     public static boolean weaponSlotsEnabled() {
+        if (com.nekoyukke.tarkovtacz.net.Net.useSyncedConfig())
+            return com.nekoyukke.tarkovtacz.net.Net.clientWeaponSlots;
         try { return Config.ENABLE_WEAPON_SLOTS.get(); }
         catch (RuntimeException e) { return false; }
     }
@@ -71,23 +75,34 @@ public final class Loadout {
     public static boolean fitsWeaponSlot(int slot, String gunType,
                                          Collection<? extends String> primaryTypes,
                                          Collection<? extends String> sidearmTypes) {
+        String type = gunType == null ? null : gunType.trim().toLowerCase(Locale.ROOT);
+        if (type != null && type.isEmpty()) type = null;
         if (slot == SIDEARM) {
-            return gunType != null && normTypes(sidearmTypes).contains(gunType.toLowerCase(Locale.ROOT));
+            return type != null && normTypes(sidearmTypes).contains(type);
         }
         if (slot == PRIMARY_1 || slot == PRIMARY_2) {
-            if (gunType == null) return true;
+            if (type == null) return true;
             Set<String> primary = normTypes(primaryTypes);
-            return primary.isEmpty() || primary.contains(gunType.toLowerCase(Locale.ROOT))
-                || normTypes(sidearmTypes).contains(gunType.toLowerCase(Locale.ROOT));
+            return primary.isEmpty() || primary.contains(type)
+                || normTypes(sidearmTypes).contains(type);
         }
         return false;
     }
     public static boolean fitsWeaponSlot(int slot, ItemStack stack) {
-        if (!isGun(stack)) return false;
+        // A gun stack is exactly one gun; a corrupt count>1 stack must be
+        // split (grid/chunk paths do) before it can occupy a weapon slot.
+        if (!isGun(stack) || stack.getCount() != 1) return false;
+        if (com.nekoyukke.tarkovtacz.net.Net.useSyncedConfig())
+            return fitsWeaponSlot(slot, gunTypeOf(stack),
+                com.nekoyukke.tarkovtacz.net.Net.clientPrimaryTypes,
+                com.nekoyukke.tarkovtacz.net.Net.clientSidearmTypes);
         try {
             return fitsWeaponSlot(slot, gunTypeOf(stack),
                 Config.PRIMARY_WEAPON_TYPES.get(), Config.SIDEARM_WEAPON_TYPES.get());
-        } catch (RuntimeException e) { return true; }
+        } catch (RuntimeException e) {
+            // Config not loaded: never guess a gun is a sidearm.
+            return slot == PRIMARY_1 || slot == PRIMARY_2;
+        }
     }
     /** Quick slots hold medical / grenades / tools, not guns (spare guns
      *  belong in a grid). Config can allow guns there. */
@@ -95,11 +110,87 @@ public final class Loadout {
         return allowGuns || !stackIsGun;
     }
     public static boolean fitsQuickSlot(ItemStack stack) {
+        if (com.nekoyukke.tarkovtacz.net.Net.useSyncedConfig())
+            return fitsQuickSlot(isGun(stack),
+                com.nekoyukke.tarkovtacz.net.Net.clientQuickAllowGuns);
         try { return fitsQuickSlot(isGun(stack), Config.QUICK_SLOT_ALLOW_GUNS.get()); }
         catch (RuntimeException e) { return true; }
     }
     public static boolean isWeaponSlot(int invSlot) { return invSlot >= 0 && invSlot <= SIDEARM; }
     public static boolean isQuickSlot(int invSlot) { return invSlot >= QUICK_FIRST && invSlot <= QUICK_LAST; }
+
+    /** May this stack sit in this vanilla inventory slot (0-35) under the
+     *  weapon/quick rules? Main inventory (9-35, migration overflow) is
+     *  unrestricted; with weapon slots disabled everything is allowed. */
+    public static boolean fitsInventorySlot(int invSlot, ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return true;
+        if (!weaponSlotsEnabled() || invSlot > QUICK_LAST) return true;
+        if (isWeaponSlot(invSlot)) return fitsWeaponSlot(invSlot, stack);
+        return fitsQuickSlot(stack) && (!isGun(stack) || stack.getCount() == 1);
+    }
+
+    /**
+     * Inventory.add that respects weapon/quick slot rules (vanilla add
+     * happily drops a rifle into a quick slot or stone into a weapon
+     * slot, which is how most bypasses happened). Merges into fitting
+     * same-item stacks first, then empty fitting slots, hotbar before
+     * main like vanilla. Mutates stack's count down; returns leftover.
+     * excludeSlot >= 0 skips that inventory slot entirely (shift-click
+     * source slot: merging into itself then overwriting the count was
+     * the v1.6.0 self-merge item-loss bug).
+     */
+    public static int addToInventory(Player player, ItemStack stack, int excludeSlot) {
+        return addToRange(player, stack, 0, MAIN_LAST, excludeSlot, true);
+    }
+    public static int addToInventory(Player player, ItemStack stack) {
+        return addToInventory(player, stack, -1);
+    }
+    /** How many of stack addToInventory could place (merge + empty
+     *  fitting slots), without mutating anything. Crafting-result
+     *  shift-click uses it for all-or-nothing takes. */
+    public static int inventoryCapacityFor(Player player, ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return 0;
+        var inv = player.getInventory();
+        int max = Math.max(1, stack.getMaxStackSize());
+        int cap = 0;
+        for (int i = 0; i <= MAIN_LAST; i++) {
+            if (!fitsInventorySlot(i, stack)) continue;
+            ItemStack cur = inv.getItem(i);
+            if (cur.isEmpty()) cap += max;
+            else if (ItemStack.isSameItemSameTags(cur, stack))
+                cap += Math.max(0, max - cur.getCount());
+            if (cap >= stack.getCount()) return cap;
+        }
+        return cap;
+    }
+    /** Overflow-only variant (main inventory 9-35), for shift-click-out. */
+    public static int addToOverflow(Player player, ItemStack stack, int excludeSlot) {
+        return addToRange(player, stack, MAIN_FIRST, MAIN_LAST, excludeSlot, false);
+    }
+    private static int addToRange(Player player, ItemStack stack, int first, int last,
+                                  int excludeSlot, boolean respectSlots) {
+        if (stack == null || stack.isEmpty()) return 0;
+        var inv = player.getInventory();
+        int max = Math.max(1, stack.getMaxStackSize());
+        for (int i = first; i <= last && !stack.isEmpty(); i++) {
+            if (i == excludeSlot) continue;
+            ItemStack cur = inv.getItem(i);
+            if (cur.isEmpty() || !ItemStack.isSameItemSameTags(cur, stack)) continue;
+            if (respectSlots && !fitsInventorySlot(i, stack)) continue;
+            int add = Math.min(stack.getCount(), max - cur.getCount());
+            if (add > 0) { cur.grow(add); stack.shrink(add); }
+        }
+        for (int i = first; i <= last && !stack.isEmpty(); i++) {
+            if (i == excludeSlot || !inv.getItem(i).isEmpty()) continue;
+            if (respectSlots && !fitsInventorySlot(i, stack)) continue;
+            int put = Math.min(stack.getCount(), max);
+            ItemStack copy = stack.copy(); copy.setCount(put);
+            inv.setItem(i, copy);
+            stack.shrink(put);
+        }
+        inv.setChanged();
+        return stack.getCount();
+    }
 
     // ---------- pockets storage ----------
 
@@ -133,6 +224,17 @@ public final class Loadout {
         }
         ItemStack one = dummy.copy(); one.setCount(1);
         data.put(POCKETS_KEY, one.save(new CompoundTag()));
+    }
+    /** Sanitize pocket placements (config shrink / size growth) and
+     *  persist immediately, even if the caller then fails to insert:
+     *  ejecting from an unpersisted copy duplicated items every tick. */
+    public static boolean sanitizePockets(Player player,
+                                          java.util.function.Consumer<ItemStack> eject) {
+        ItemStack dummy = pocketsStack(player);
+        int[] dims = pocketDims();
+        boolean changed = GridStore.sanitize(dummy, dims[0], dims[1], eject);
+        if (changed) setPocketsStack(player, dummy);
+        return changed;
     }
     public static List<ItemStack> pocketContents(Player player) {
         List<ItemStack> out = new ArrayList<>();

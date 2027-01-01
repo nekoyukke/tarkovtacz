@@ -187,7 +187,12 @@ public final class AmmoTypes {
     /** Resolve a stored ammo type id; falls back to the representative of the generic type. */
     public static AmmoDef resolve(String ammoId, String typeId, AmmoType type) {
         List<AmmoDef> list = typesFor(ammoId);
-        String wanted = (typeId != null && !typeId.isEmpty()) ? typeId : parseAmmoId(ammoId).typeId();
+        // Named ammo (eft:556x45_m855): the AmmoId itself is the type.
+        // A stale stored ammoTypeId must not upgrade it (pack/unload
+        // transmutation), so the parsed type wins when present.
+        String parsed = parseAmmoId(ammoId).typeId();
+        String wanted = parsed != null ? parsed
+            : (typeId != null && !typeId.isEmpty()) ? typeId : null;
         if (wanted != null && !wanted.isEmpty())
             for (AmmoDef v : list) if (v.id().equalsIgnoreCase(wanted)) return v;
         return representative(ammoId, type);
@@ -390,6 +395,8 @@ public final class AmmoTypes {
         String id = str(o, "id", "").trim().toLowerCase(Locale.ROOT);
         if (caliber.isEmpty() || id.isEmpty())
             throw new IllegalArgumentException("ammo type missing caliber/id: " + o);
+        if (!id.matches("[a-z0-9_.-]+") || !caliber.matches("[a-z0-9_.-]+"))
+            throw new IllegalArgumentException("ammo type id/caliber has illegal characters: " + caliber + "/" + id);
         if (id.length() > 64 || caliber.length() > 64
                 || str(o, "name", "").length() > 128 || label.length() > 128)
             throw new IllegalArgumentException("ammo type id/name too long: " + caliber + "/" + id);
@@ -440,7 +447,10 @@ public final class AmmoTypes {
         try { return o.has(k) ? o.get(k).getAsBoolean() : dflt; } catch (Exception e) { return dflt; }
     }
     private static double clamp(double v, double lo, double hi) {
-        return Double.isNaN(v) || Double.isInfinite(v) ? lo : Math.max(lo, Math.min(hi, v));
+        if (Double.isNaN(v)) return lo;
+        if (v == Double.POSITIVE_INFINITY) return hi;
+        if (v == Double.NEGATIVE_INFINITY) return lo;
+        return Math.max(lo, Math.min(hi, v));
     }
 
     /** Serialize the current table in the new calibers format (glowColor as RGB hex). */
@@ -509,6 +519,8 @@ public final class AmmoTypes {
             return null;
         } catch (IllegalArgumentException e) {
             return e.getMessage();
+        } catch (StackOverflowError e) {
+            return "ammo_types.json nested too deeply; old definitions kept";
         }
     }
     /** Load (writing defaults first if absent) from the config file. If the new
@@ -522,6 +534,8 @@ public final class AmmoTypes {
                 Files.createDirectories(file.getParent());
                 Path legacy = file.resolveSibling("ammo_variants.json");
                 if (Files.exists(legacy)) {
+                    if (Files.size(legacy) > MAX_JSON_BYTES)
+                        return "legacy ammo_variants.json too large; old definitions kept";
                     String err = replaceFromJson(Files.readString(legacy));
                     if (err != null) return "legacy ammo_variants.json: " + err;
                     Files.writeString(file, sourceJson);
@@ -530,6 +544,8 @@ public final class AmmoTypes {
                 }
                 Files.writeString(file, defaultJson());
             }
+            if (Files.size(file) > MAX_JSON_BYTES)
+                return "ammo_types.json too large to sync (max " + MAX_JSON_BYTES + " bytes); old definitions kept";
             String text = Files.readString(file);
             String err = replaceFromJson(text);
             if (err == null) {
@@ -550,7 +566,7 @@ public final class AmmoTypes {
             JsonElement root = JsonParser.parseString(json);
             if (root.isJsonObject() && root.getAsJsonObject().has("version"))
                 return root.getAsJsonObject().get("version").getAsInt();
-        } catch (Exception ignored) {}
+        } catch (Exception | StackOverflowError ignored) {}
         return 0;
     }
     /** Add default definitions missing from the current table. Returns true if changed. */
@@ -585,8 +601,9 @@ public final class AmmoTypes {
         serverApplied = false;
         if (localTable != null && !localTable.defs().isEmpty()) {
             table = localTable; sourceJson = localJson;
-        } else if (configFile != null) {
-            loadFromFile(configFile);
+        } else if (configFile == null || loadFromFile(configFile) != null) {
+            // Local file broken/absent: defaults, never the server table.
+            replaceFromJson(defaultJson());
         }
     }
     /** Ensure a registry exists even if the config file was broken at first load. */

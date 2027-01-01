@@ -144,9 +144,9 @@ public final class MagazineNames {
             table = parseTable(json);
             sourceJson = json;
             return null;
-        } catch (IllegalArgumentException e) {
+        } catch (IllegalArgumentException | StackOverflowError e) {
             table = EMPTY; sourceJson = null;
-            return e.getMessage() + "; fallback names used";
+            return "invalid magazine_names.json; fallback names used";
         }
     }
 
@@ -157,6 +157,11 @@ public final class MagazineNames {
             if (!Files.exists(file)) {
                 Files.createDirectories(file.getParent());
                 Files.writeString(file, defaultJson());
+            }
+            if (Files.size(file) > MAX_JSON_BYTES) {
+                String err = replaceFromJson(null);
+                localTable = table; localJson = sourceJson; serverApplied = false;
+                return err;
             }
             String err = replaceFromJson(Files.readString(file));
             localTable = table; localJson = sourceJson; serverApplied = false;

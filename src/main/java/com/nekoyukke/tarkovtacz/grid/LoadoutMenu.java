@@ -74,10 +74,20 @@ public class LoadoutMenu extends AbstractContainerMenu {
         int[][] dims = new int[SECTION_COUNT][2];
         int[] pockets = Loadout.pocketDims();
         dims[SECTION_POCKETS] = pockets;
-        ItemStack rig = PlayerData.get(player, PlayerData.EquipSlot.RIG);
-        if (rig.getItem() instanceof ContainerItem ci) dims[SECTION_RIG] = new int[]{ci.cols(), ci.rows()};
-        ItemStack backpack = PlayerData.get(player, PlayerData.EquipSlot.BACKPACK);
-        if (backpack.getItem() instanceof ContainerItem ci) dims[SECTION_BACKPACK] = new int[]{ci.cols(), ci.rows()};
+        // Worn sections only when equip is enabled and the stored stack
+        // really belongs in that slot: a corrupt kind-mismatched stack
+        // could never be written back, so showing it would duplicate.
+        boolean equip = true;
+        try { equip = com.nekoyukke.tarkovtacz.Config.ENABLE_EQUIP.get(); }
+        catch (RuntimeException ignored) {}
+        if (equip) {
+            ItemStack rig = PlayerData.get(player, PlayerData.EquipSlot.RIG);
+            if (PlayerData.slotOf(rig) == PlayerData.EquipSlot.RIG && rig.getItem() instanceof ContainerItem ci)
+                dims[SECTION_RIG] = new int[]{ci.cols(), ci.rows()};
+            ItemStack backpack = PlayerData.get(player, PlayerData.EquipSlot.BACKPACK);
+            if (PlayerData.slotOf(backpack) == PlayerData.EquipSlot.BACKPACK && backpack.getItem() instanceof ContainerItem ci)
+                dims[SECTION_BACKPACK] = new int[]{ci.cols(), ci.rows()};
+        }
         ItemStack pouch = findPouch(player);
         if (pouch.getItem() instanceof ContainerItem ci) dims[SECTION_POUCH] = new int[]{ci.cols(), ci.rows()};
         return dims;
@@ -94,12 +104,14 @@ public class LoadoutMenu extends AbstractContainerMenu {
         super(TarkovTacz.LOADOUT_MENU.get(), id);
         this.player = inv.player;
         for (int i = 0; i < SECTION_COUNT; i++) {
-            sectionCols[i] = Math.max(0, dims[i][0]);
-            sectionRows[i] = Math.max(0, dims[i][1]);
+            // Clamp crafted/huge dims: render loops and layout math must
+            // stay bounded even if a server sends nonsense.
+            sectionCols[i] = Math.max(0, Math.min(32, dims[i][0]));
+            sectionRows[i] = Math.max(0, Math.min(32, dims[i][1]));
         }
         // layout: left column (weapons/quick, armor, pockets, crafting,
         // overflow), middle rig, right backpack + pouch below it
-        int leftW = 9 * CELL;
+        int leftW = Math.max(9, sectionCols[SECTION_POCKETS]) * CELL;
         int pocketsY = armorY + CELL + 16;
         sectionX[SECTION_POCKETS] = 8; sectionY[SECTION_POCKETS] = pocketsY;
         craftY = pocketsY + Math.max(1, sectionRows[SECTION_POCKETS]) * CELL + 16;
@@ -218,7 +230,24 @@ public class LoadoutMenu extends AbstractContainerMenu {
             && (section == SECTION_POCKETS || !syncBox.getItem(section).isEmpty());
     }
 
-    @Override public boolean stillValid(Player p) { return p.isAlive(); }
+    @Override public boolean stillValid(Player p) {
+        return p.isAlive() && Loadout.overhaulEnabled();
+    }
+    /** Logout (before player-data save): return crafting contents so
+     *  they persist in the inventory instead of depending on removed()
+     *  running after the save. */
+    public void returnCraftingForLogout() {
+        if (player.level().isClientSide) return;
+        for (int i = 0; i < craftSlots.getContainerSize(); i++) {
+            ItemStack s = craftSlots.removeItemNoUpdate(i);
+            if (!s.isEmpty()) com.nekoyukke.tarkovtacz.Events.returnMenuStack(player, s);
+        }
+        ItemStack carried = getCarried();
+        if (!carried.isEmpty() && carried.getCount() > carried.getMaxStackSize()) {
+            com.nekoyukke.tarkovtacz.Events.returnMenuStack(player, carried);
+            setCarried(ItemStack.EMPTY);
+        }
+    }
 
     // ---------- grid clicks ----------
     public void handleSectionClick(int section, int cellX, int cellY, boolean rotated, boolean shift) {
@@ -229,7 +258,11 @@ public class LoadoutMenu extends AbstractContainerMenu {
         if (section != SECTION_POCKETS && container.isEmpty()) { refreshSection(section); return; }
         int cols = sectionCols[section], rows = sectionRows[section];
         if (cols <= 0 || rows <= 0 || cellX < 0 || cellY < 0 || cellX >= cols || cellY >= rows) return;
-        GridStore.sanitize(container, cols, rows, s -> TarkovTacz.giveOrDrop(player, s));
+        // Persist sanitize ejections immediately: acting (or no-oping)
+        // on an unpersisted dummy re-ejected the same items on every
+        // open/click, duplicating them.
+        if (GridStore.sanitize(container, cols, rows, s -> TarkovTacz.giveOrDrop(player, s))
+                && !persistSection(section)) return;
         List<GridStore.Placement> placements = GridStore.load(container);
         List<GridMath.Rect> rects = GridStore.rects(placements);
         int hit = -1;
@@ -240,7 +273,7 @@ public class LoadoutMenu extends AbstractContainerMenu {
             if (hit >= 0) {
                 ItemStack moving = placements.get(hit).stack;
                 int before = moving.getCount();
-                shiftOut(section, moving);
+                shiftOut(section, moving, -1);
                 if (moving.isEmpty()) placements.remove(hit);
                 else if (moving.getCount() != before) placements.get(hit).stack = moving;
                 GridStore.save(container, placements);
@@ -298,12 +331,12 @@ public class LoadoutMenu extends AbstractContainerMenu {
     /** Shift-click out of a grid: quick slots first (non-guns), then the
      *  other grid sections, then vanilla inventory overflow. Mutates
      *  moving's count down by whatever was placed. */
-    private void shiftOut(int fromSection, ItemStack moving) {
+    private void shiftOut(int fromSection, ItemStack moving, int excludeInvSlot) {
         if (moving.isEmpty() || moving.getItem() instanceof ContainerItem) return;
         // weapon slot for a gun, quick slot for the rest
         if (Loadout.weaponSlotsEnabled() && Loadout.isGun(moving)) {
             for (int slot : new int[]{Loadout.PRIMARY_1, Loadout.PRIMARY_2, Loadout.SIDEARM}) {
-                if (player.getInventory().getItem(slot).isEmpty()
+                if (slot != excludeInvSlot && player.getInventory().getItem(slot).isEmpty()
                         && Loadout.fitsWeaponSlot(slot, moving)) {
                     player.getInventory().setItem(slot, moving.copy());
                     moving.setCount(0);
@@ -311,8 +344,9 @@ public class LoadoutMenu extends AbstractContainerMenu {
                     return;
                 }
             }
-        } else if (Loadout.fitsQuickSlot(moving)) {
+        } else if (Loadout.fitsQuickSlot(moving) && (!Loadout.isGun(moving) || moving.getCount() == 1)) {
             for (int slot = Loadout.QUICK_FIRST; slot <= Loadout.QUICK_LAST && !moving.isEmpty(); slot++) {
+                if (slot == excludeInvSlot) continue; // never merge into the source slot
                 ItemStack cur = player.getInventory().getItem(slot);
                 if (cur.isEmpty()) {
                     int put = Math.min(moving.getCount(), moving.getMaxStackSize());
@@ -329,18 +363,23 @@ public class LoadoutMenu extends AbstractContainerMenu {
         }
         for (int section : new int[]{SECTION_POCKETS, SECTION_RIG, SECTION_BACKPACK, SECTION_POUCH}) {
             if (section == fromSection || moving.isEmpty()) continue;
+            if (sectionCols[section] <= 0 || sectionRows[section] <= 0) continue;
             if (!sectionInSync(section)) { refreshSection(section); continue; }
             ItemStack container = syncBox.getItem(section);
             if (section != SECTION_POCKETS && container.isEmpty()) continue;
+            if (GridStore.sanitize(container, sectionCols[section], sectionRows[section],
+                    s -> TarkovTacz.giveOrDrop(player, s)) && !persistSection(section)) continue;
+            int before = moving.getCount();
             int leftover = GridStore.insert(container, sectionCols[section], sectionRows[section], moving);
-            if (leftover < moving.getCount()) {
-                moving.setCount(leftover);
-                persistSection(section);
+            if (leftover < before) {
+                if (persistSection(section)) moving.setCount(leftover);
+                else moving.setCount(before); // insert discarded with dummy: nothing moved
             }
         }
         if (!moving.isEmpty()) {
-            player.getInventory().add(moving); // overflow section; enforcement re-files later
-            player.getInventory().setChanged();
+            // Overflow only, never the source slot, never a weapon/quick
+            // slot the stack does not fit (vanilla add did all three).
+            Loadout.addToOverflow(player, moving, excludeInvSlot);
         }
     }
 
@@ -357,7 +396,7 @@ public class LoadoutMenu extends AbstractContainerMenu {
         // only the vanilla move path below triggers correctly.
         if (!(slot instanceof ResultSlot) && !(stack.getItem() instanceof ContainerItem)) {
             ItemStack moving = stack.copy();
-            shiftOut(-1, moving);
+            shiftOut(-1, moving, invSlotOf(index));
             int moved = stack.getCount() - moving.getCount();
             if (moved > 0) {
                 if (moving.isEmpty()) slot.set(ItemStack.EMPTY);
@@ -366,23 +405,84 @@ public class LoadoutMenu extends AbstractContainerMenu {
                 return original;
             }
         }
-        // fallback: move between hotbar and overflow
-        int hotbarStart = 0, overflowStart = 9 + 5 + 5; // 9 hotbar + 5 armor/offhand + 5 crafting
+        // Fallback moves respect weapon/quick rules too (vanilla
+        // moveItemStackTo merging ignores mayPlace and could park a
+        // rifle in a quick slot).
+        int overflowStart = 9 + 5 + 5; // 9 hotbar + 5 armor/offhand + 5 crafting
         if (slot instanceof ResultSlot) {
-            if (!moveItemStackTo(stack, overflowStart, overflowStart + 27, false)
-                    && !moveItemStackTo(stack, hotbarStart, hotbarStart + 9, false))
+            // All-or-nothing: a partial take followed by onTake consumed
+            // ingredients for the full craft and slotsChanged overwrote
+            // the remainder. Only take when everything fits.
+            if (Loadout.inventoryCapacityFor(p, stack) < stack.getCount())
                 return ItemStack.EMPTY;
+            Loadout.addToOverflow(p, stack, -1);
+            if (!stack.isEmpty()) Loadout.addToInventory(p, stack);
+            if (!stack.isEmpty()) return ItemStack.EMPTY; // cannot happen after capacity check
             slot.onTake(p, stack);
         } else if (index < 9) {
-            if (!moveItemStackTo(stack, overflowStart, overflowStart + 27, false)) return ItemStack.EMPTY;
+            int before = stack.getCount();
+            Loadout.addToOverflow(p, stack, -1);
+            if (stack.getCount() == before) return ItemStack.EMPTY;
         } else if (index >= overflowStart) {
-            if (!moveItemStackTo(stack, hotbarStart, hotbarStart + 9, false)) return ItemStack.EMPTY;
+            // Container items (skipped by shiftOut) and anything else:
+            // only into a hotbar slot it actually fits.
+            int before = stack.getCount();
+            for (int i = 0; i <= Loadout.QUICK_LAST && !stack.isEmpty(); i++) {
+                if (!Loadout.fitsInventorySlot(i, stack)) continue;
+                ItemStack cur = p.getInventory().getItem(i);
+                if (cur.isEmpty()) {
+                    int put = Math.min(stack.getCount(), Math.max(1, stack.getMaxStackSize()));
+                    ItemStack copy = stack.copy(); copy.setCount(put);
+                    p.getInventory().setItem(i, copy);
+                    stack.shrink(put);
+                } else if (ItemStack.isSameItemSameTags(cur, stack)) {
+                    int add = Math.min(stack.getCount(),
+                        Math.max(1, stack.getMaxStackSize()) - cur.getCount());
+                    if (add > 0) { cur.grow(add); stack.shrink(add); }
+                }
+            }
+            if (stack.getCount() == before) return ItemStack.EMPTY;
+            p.getInventory().setChanged();
         } else return ItemStack.EMPTY;
         if (stack.isEmpty()) slot.set(ItemStack.EMPTY); else slot.setChanged();
         return original;
     }
+    /** Vanilla inventory slot behind a menu index, or -1 (crafting/result). */
+    private int invSlotOf(int menuIndex) {
+        if (menuIndex >= 0 && menuIndex < 9) return menuIndex;
+        int overflowStart = 9 + 5 + 5;
+        if (menuIndex >= overflowStart && menuIndex < overflowStart + 27)
+            return Loadout.MAIN_FIRST + (menuIndex - overflowStart);
+        return -1;
+    }
+    /** Crafting-grid contents (weight accounting while the menu is open). */
+    public List<ItemStack> craftStacks() {
+        List<ItemStack> out = new ArrayList<>();
+        for (int i = 0; i < craftSlots.getContainerSize(); i++) out.add(craftSlots.getItem(i));
+        return out;
+    }
     @Override public void clicked(int slotId, int button, ClickType type, Player p) {
         if (slotId >= dummySlotStart) return; // sync dummies are display-only
+        // Number-key SWAP: vanilla does not consult mayPlace for either
+        // side, so validate both resulting placements ourselves.
+        if (type == ClickType.SWAP && !p.level().isClientSide
+                && slotId >= 0 && slotId < slots.size() && (button >= 0 && button <= 8 || button == 40)) {
+            Slot slot = slots.get(slotId);
+            if (button == 40) {
+                // F-key: result must never swap into offhand (no onTake =
+                // free craft); armor/offhand policy is a semantics item.
+                if (slot instanceof ResultSlot) return;
+                ItemStack off = p.getInventory().getItem(40);
+                if (!off.isEmpty() && !slot.mayPlace(off)) return;
+            } else {
+                ItemStack hotbarStack = p.getInventory().getItem(button);
+                // Empty side needs no mayPlace check (weapon/armor/result
+                // slots reject EMPTY and blocked legitimate swaps).
+                if ((!hotbarStack.isEmpty() && !slot.mayPlace(hotbarStack))
+                        || (!slot.getItem().isEmpty()
+                            && !Loadout.fitsInventorySlot(button, slot.getItem()))) return;
+            }
+        }
         super.clicked(slotId, button, type, p);
     }
     @Override public boolean canTakeItemForPickAll(ItemStack stack, Slot slot) {
@@ -407,13 +507,14 @@ public class LoadoutMenu extends AbstractContainerMenu {
             com.nekoyukke.tarkovtacz.Events.stashCarriedPouchIfNoRoom(p);
             ItemStack carried = getCarried();
             if (carried.getCount() > carried.getMaxStackSize()) {
-                TarkovTacz.giveOrDrop(p, carried);
+                com.nekoyukke.tarkovtacz.Events.returnMenuStack(p, carried);
                 setCarried(ItemStack.EMPTY);
             }
-            // return crafting grid contents
+            // return crafting grid contents (dead/disconnected: drop or
+            // stash pouch, never into a corpse / post-save inventory)
             for (int i = 0; i < craftSlots.getContainerSize(); i++) {
                 ItemStack s = craftSlots.removeItemNoUpdate(i);
-                if (!s.isEmpty()) TarkovTacz.giveOrDrop(p, s);
+                if (!s.isEmpty()) com.nekoyukke.tarkovtacz.Events.returnMenuStack(p, s);
             }
         }
         super.removed(p);

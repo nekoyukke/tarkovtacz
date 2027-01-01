@@ -49,7 +49,7 @@ public class ContainerItem extends Item {
         // one). With enableEquip=false the gesture falls through to opening
         // the grid instead (worn containers stay worn and can be removed
         // with Shift+N/B; magazine search ignores the equipped scope).
-        if (player.isShiftKeyDown() && Config.ENABLE_EQUIP.get()
+        if (player.isShiftKeyDown() && Config.ENABLE_EQUIP.get() && Config.ENABLE_GRID.get()
                 && com.nekoyukke.tarkovtacz.player.PlayerData.isEquippable(stack)) {
             if (!level.isClientSide && player instanceof ServerPlayer sp
                     && com.nekoyukke.tarkovtacz.player.PlayerData.swapWithHand(sp, hand)) {

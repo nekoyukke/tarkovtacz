@@ -13,6 +13,10 @@ public final class GridStore {
      *  (crafted NBT) are kept as raw placements and written back untouched,
      *  so load->save never silently drops contents. */
     public static final int MAX_PLACEMENTS = 1024;
+    /** Entries beyond this are kept as one aggregated raw blob (written
+     *  back verbatim) so crafted NBT cannot make every load/sanitize/
+     *  weight scan walk hundreds of thousands of placements. */
+    public static final int MAX_SCAN = 8192;
     public static final class Placement {
         public ItemStack stack; public int x, y; public boolean rotated;
         /** Raw placement compound for entries we cannot materialize: unknown
@@ -20,11 +24,13 @@ public final class GridStore {
          *  save() writes raw back verbatim so the contents survive until the
          *  mod returns. Never eject or hand out a raw placement. */
         public CompoundTag raw;
+        /** Aggregated overflow entries (beyond MAX_SCAN), verbatim. */
+        public ListTag rawList;
         public Placement(ItemStack s, int x, int y, boolean r) { stack = s; this.x = x; this.y = y; rotated = r; }
         public Placement(CompoundTag raw, int x, int y, boolean r) {
             this.stack = ItemStack.EMPTY; this.raw = raw; this.x = x; this.y = y; rotated = r;
         }
-        public boolean isRaw() { return raw != null; }
+        public boolean isRaw() { return raw != null || rawList != null; }
     }
     public static List<Placement> load(ItemStack container) {
         List<Placement> out = new ArrayList<>();
@@ -33,6 +39,14 @@ public final class GridStore {
         ListTag list = root.getList("tarkovtacz_grid", Tag.TAG_COMPOUND);
         int parsed = 0;
         for (int i = 0; i < list.size(); i++) {
+            if (i >= MAX_SCAN) {
+                Placement blob = new Placement((CompoundTag) null, 0, 0, false);
+                blob.rawList = new ListTag();
+                for (int j = i; j < list.size(); j++)
+                    blob.rawList.add(list.getCompound(j).copy());
+                out.add(blob);
+                break;
+            }
             CompoundTag c = list.getCompound(i);
             int x = c.getInt("x"), y = c.getInt("y");
             boolean rot = c.getBoolean("rot");
@@ -65,6 +79,11 @@ public final class GridStore {
     public static void save(ItemStack container, List<Placement> placements) {
         ListTag list = new ListTag();
         for (Placement p : placements) {
+            if (p.rawList != null) {
+                for (int i = 0; i < p.rawList.size(); i++)
+                    list.add(p.rawList.getCompound(i).copy());
+                continue;
+            }
             if (p.isRaw()) {
                 CompoundTag c = p.raw.copy();
                 c.putInt("x", p.x); c.putInt("y", p.y); c.putBoolean("rot", p.rotated);

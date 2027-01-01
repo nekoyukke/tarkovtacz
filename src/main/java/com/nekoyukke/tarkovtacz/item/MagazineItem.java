@@ -37,8 +37,7 @@ public class MagazineItem extends Item {
             if (!level.isClientSide) TarkovTacz.unloadOneRound(player, mag);
             return InteractionResultHolder.sidedSuccess(mag, level.isClientSide);
         }
-        List<GunState.Round> q = GunState.queue(mag);
-        if (q.size() >= GunState.magCapacity(mag)) {
+        if (GunState.queueSize(mag) >= GunState.magCapacity(mag)) {
             if (!level.isClientSide) player.displayClientMessage(Component.translatable("msg.tarkovtacz.mag_full"), true);
             return InteractionResultHolder.fail(mag);
         }
@@ -60,7 +59,7 @@ public class MagazineItem extends Item {
         if (elapsed <= 0 || elapsed % per != 0) return;
         if (TarkovTacz.packOneRound(player, mag)) {
             level.playSound(null, player.blockPosition(), SoundEvents.CROSSBOW_LOADING_END, SoundSource.PLAYERS, 0.5f, 1.4f);
-            if (GunState.queue(mag).size() >= GunState.magCapacity(mag)
+            if (GunState.queueSize(mag) >= GunState.magCapacity(mag)
                     || TarkovTacz.findLooseAmmoByCaliber(player, TarkovTacz.magCaliberKey(mag)) == null)
                 player.stopUsingItem();
         } else {
@@ -77,8 +76,9 @@ public class MagazineItem extends Item {
         String ammo = GunState.magAmmoId(stack);
         tip.add(Component.translatable("tooltip.tarkovtacz.mag_ammo", ammo == null ? "-" : ammo));
         boolean checked = GunState.peek(stack).getBoolean("checked");
-        if (checked || q.isEmpty()) tip.add(Component.translatable("tooltip.tarkovtacz.mag_count", q.size(), GunState.magCapacity(stack)));
-        else tip.add(Component.translatable("tooltip.tarkovtacz.mag_count_approx", approx(q.size(), GunState.magCapacity(stack))));
+        int rounds = GunState.queueSize(stack);
+        if (checked || rounds == 0) tip.add(Component.translatable("tooltip.tarkovtacz.mag_count", rounds, GunState.magCapacity(stack)));
+        else tip.add(Component.translatable("tooltip.tarkovtacz.mag_count_approx", approx(rounds, GunState.magCapacity(stack))));
         if (!q.isEmpty() && com.nekoyukke.tarkovtacz.Config.ENABLE_AMMO_TYPES.get())
             tip.add(Component.translatable("tooltip.tarkovtacz.next_round", q.get(0).def().displayName()));
         tip.add(Component.translatable("tooltip.tarkovtacz.condition", String.format("%.0f", GunState.condition(stack))));

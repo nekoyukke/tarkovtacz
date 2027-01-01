@@ -196,12 +196,17 @@ public final class BodyHealth {
      * death comes when total HP is exhausted (or further direct damage).
      * Rates are HP per tick-call per part. Returns lethal.
      */
-    public boolean applyBleedTick(float lightRate, float heavyRate) {
+    /** HP drained per bleed tick at these rates (0 = no drain). */
+    public float bleedDrain(float lightRate, float heavyRate) {
         float drain = 0;
         for (Part p : Part.values()) {
             if (bleedLevel[p.ordinal()] == 1) drain += Math.max(0, lightRate);
             else if (bleedLevel[p.ordinal()] >= 2) drain += Math.max(0, heavyRate);
         }
+        return drain;
+    }
+    public boolean applyBleedTick(float lightRate, float heavyRate) {
+        float drain = bleedDrain(lightRate, heavyRate);
         if (drain <= 0) return isLethal();
         for (Part p : Part.values()) {
             if (isBlackedOut(p)) continue;

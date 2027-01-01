@@ -34,7 +34,7 @@ public class MagUpgradeRecipe extends ShapelessRecipe {
     @Override public boolean matches(CraftingContainer inv, Level level) {
         if (!super.matches(inv, level)) return false;
         ItemStack mag = findMag(inv);
-        return !mag.isEmpty() && GunState.queue(mag).isEmpty()
+        return !mag.isEmpty() && GunState.queueSize(mag) == 0
             && canUpgrade(GunState.magFamily(mag), GunState.magCapacity(mag), capacity,
                           Profile.familyCap(GunState.magFamily(mag)));
     }

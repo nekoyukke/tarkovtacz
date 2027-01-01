@@ -86,7 +86,9 @@ public final class Client {
             ItemStack gun = mc.player.getMainHandItem();
             if (IGun.getIGunOrNull(gun) == null) return;
             GunState.Round head = GunState.headRound(gun); // head only: no full queue decode per frame
-            String jam = com.nekoyukke.tarkovtacz.Config.ENABLE_JAM.get() ? GunState.jam(gun) : null;
+            boolean jamOn = Net.useSyncedConfig() ? Net.clientEnableJam
+                : com.nekoyukke.tarkovtacz.Config.ENABLE_JAM.get();
+            String jam = jamOn ? GunState.jam(gun) : null;
             boolean checked = GunState.peek(gun).getBoolean("checked");
             int total = TarkovTacz.totalRounds(gun);
             int cap = GunState.magCapacityInGun(gun);
@@ -96,7 +98,9 @@ public final class Client {
             if (cap <= 0) cap = TarkovTacz.standardCapacity(gun);
             String count = checked ? String.valueOf(total)
                 : "~" + com.nekoyukke.tarkovtacz.item.MagazineItem.approx(total, Math.max(1, cap));
-            String next = head == null || !com.nekoyukke.tarkovtacz.Config.ENABLE_AMMO_TYPES.get()
+            boolean typesOn = Net.useSyncedConfig() ? Net.clientEnableAmmoTypes
+                : com.nekoyukke.tarkovtacz.Config.ENABLE_AMMO_TYPES.get();
+            String next = head == null || !typesOn
                 ? "-" : head.def().shortName();
             // Fire mode normally lives in TaCZ's gun HUD; when that overlay
             // is hidden, show it here so the information is not lost.
@@ -219,6 +223,9 @@ public final class Client {
      *  overhaul is off this never fires and vanilla behavior is untouched. */
     @SubscribeEvent public static void onScreenOpening(ScreenEvent.Opening e) {
         if (!Net.clientInventoryOverhaul) return;
+        Minecraft mc = Minecraft.getInstance();
+        // Creative/spectator keep vanilla inventory (loadout is survival UI).
+        if (mc.player == null || mc.player.getAbilities().instabuild || mc.player.isSpectator()) return;
         if (e.getScreen() instanceof net.minecraft.client.gui.screens.inventory.InventoryScreen) {
             e.setCanceled(true);
             Net.CHANNEL.sendToServer(new Net.OpenLoadout());
@@ -239,6 +246,8 @@ public final class Client {
         Net.clientPainkillerTicks = 0;
         Net.clientEquippedRig = ItemStack.EMPTY; Net.clientEquippedBackpack = ItemStack.EMPTY;
         Net.clientInventoryOverhaul = false; Net.clientWeaponSlots = false;
+        Net.clientConfigSynced = false; Net.clientPrimaryTypes = null;
+        Net.clientSidearmTypes = null; Net.clientMagScope = null;
         Net.clientPockets = ItemStack.EMPTY;
         Net.clientMedkitHeal = -1; Net.clientMedkitMaxCharges = -1; Net.clientPainkillerDurationTicks = -1;
     }
@@ -265,12 +274,17 @@ public final class Client {
         var player = mc.player;
         ItemStack gun = player.getMainHandItem();
         if (IGun.getIGunOrNull(gun) == null || player.getAbilities().instabuild) return;
-        if (!com.nekoyukke.tarkovtacz.Config.ENABLE_MAGAZINES.get()) return;
         Profile prof = TarkovTacz.profileOf(gun);
-        if (prof == null || !prof.enabled || !prof.magazine || !"magazine".equals(prof.feed)) return;
+        if (prof == null || !prof.enabled) return;
+        boolean magazinesOn = Net.useSyncedConfig() ? Net.clientEnableMagazines
+            : com.nekoyukke.tarkovtacz.Config.ENABLE_MAGAZINES.get();
+        boolean magazineFeed = magazinesOn
+            && prof.magazine && "magazine".equals(prof.feed);
+        String caliber0 = TarkovTacz.indexOf(gun).map(i -> String.valueOf(i.getGunData().getAmmoId())).orElse(null);
+        if (prof.explosive || GunState.isExplosiveCaliber(caliber0)) return; // server never tasks explosives
         if (GunState.jam(gun) != null) return;
         String caliber = TarkovTacz.indexOf(gun).map(i -> String.valueOf(i.getGunData().getAmmoId())).orElse(null);
-        boolean hasLoose = false, hasMag = false;
+        boolean hasLoose = false, hasMag = false, hasStoredLoose = false;
         // Mirror the server's MagSearch scope exactly: pockets always,
         // carried containers / worn rig+backpack per magazineSearchScope
         // (equipped contents arrive via StatusSync), secure pouch never.
@@ -294,15 +308,25 @@ public final class Client {
         for (ItemStack s : pockets) {
             var a = com.tacz.guns.api.item.IAmmo.getIAmmoOrNull(s);
             if (a != null && a.isAmmoOfGun(gun, s)) hasLoose = true;
-            if (s.getItem() instanceof com.tacz.guns.api.item.IAmmoBox box && box.isAmmoBoxOfGun(gun, s)) hasLoose = true;
+            if (s.getItem() instanceof com.tacz.guns.api.item.IAmmoBox box
+                    && box.getAmmoCount(s) > 0 && box.isAmmoBoxOfGun(gun, s)) hasLoose = true;
         }
         for (ItemStack s : magScan) {
             if (s.getItem() instanceof com.nekoyukke.tarkovtacz.item.MagazineItem
                     && !GunState.queue(s).isEmpty()
                     && FamilyTable.fits(GunState.magFamily(s), GunState.magAmmoId(s), false, prof.family, caliber))
                 hasMag = true;
+            var a = com.tacz.guns.api.item.IAmmo.getIAmmoOrNull(s);
+            if (a != null && a.isAmmoOfGun(gun, s)) hasStoredLoose = true;
+            if (s.getItem() instanceof com.tacz.guns.api.item.IAmmoBox box
+                    && box.getAmmoCount(s) > 0 && box.isAmmoBoxOfGun(gun, s)) hasStoredLoose = true;
         }
-        if (hasLoose || !hasMag) return;
+        // Magazine feed: packet when TaCZ cannot start (no inventory
+        // loose) but a fitting magazine or stored loose fallback exists.
+        // Internal feed: packet only when loose ammo exists solely in
+        // pockets/containers (TaCZ path handles inventory loose itself).
+        if (hasLoose) return;
+        if (magazineFeed ? !(hasMag || hasStoredLoose) : !hasStoredLoose) return;
         long now = mc.level.getGameTime();
         Net.CHANNEL.sendToServer(new Net.MagReload());
         if (now < magReloadUntilTick) return; // double-tap: server fast-reloads, keep animation running

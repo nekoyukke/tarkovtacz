@@ -37,14 +37,16 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class Events {
     private Events() {}
     private record SlotAmmo(String ammoId, AmmoType type, String ammoTypeId, int count, boolean box) {}
-    private record Snapshot(ItemStack gun, String gunId, int totalBefore, List<GunState.Round> queueBefore, Map<Integer, SlotAmmo> slots) {}
+    private record Snapshot(ItemStack gun, String gunId, int totalBefore, List<GunState.Round> queueBefore, Map<String, SlotAmmo> slots) {}
     private record MagTask(ItemStack gun, String gunId, long finishTick, long startTick, boolean fast) {}
     private record ClearTask(ItemStack gun, String jam, long finishTick) {}
+    private record InternalTask(ItemStack gun, String gunId, long finishTick) {}
     private record Fired(AmmoType type, String ammoTypeId, String ammoId, String gunId, long tick, boolean named) {}
     private static final Map<UUID, Snapshot> SNAPSHOTS = new ConcurrentHashMap<>();
     private static final Map<UUID, MagTask> MAG_TASKS = new ConcurrentHashMap<>();
     private static final Map<UUID, ClearTask> CLEAR_TASKS = new ConcurrentHashMap<>();
-    private static final Map<UUID, Fired> LAST_FIRED = new ConcurrentHashMap<>();
+    private static final Map<UUID, InternalTask> INTERNAL_TASKS = new ConcurrentHashMap<>();
+    private static final Map<UUID, java.util.ArrayDeque<Fired>> LAST_FIRED = new ConcurrentHashMap<>();
     private static final Map<UUID, Long> SHOT_COUNTER = new ConcurrentHashMap<>();
     private static final Random RNG = new Random();
     // Task timing uses a server-global tick counter, not per-dimension gameTime
@@ -60,10 +62,23 @@ public final class Events {
         long now = SERVER_TICKS;
         MOB_JAM_CLEAR.entrySet().removeIf(en -> {
             if (now < en.getValue().finishTick()) return false;
-            GunState.setJam(en.getValue().gun(), null); // mobs cannot clear jams: auto-clear
+            // Only auto-clear while the same mob still holds the gun:
+            // a player who looted it must clear the jam themselves.
+            var server = net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer();
+            net.minecraft.world.entity.Entity holder = null;
+            if (server != null)
+                for (var level : server.getAllLevels()) {
+                    holder = level.getEntity(en.getKey());
+                    if (holder != null) break;
+                }
+            if (holder == null) return now > en.getValue().finishTick() + 1200; // unloaded: wait, bounded
+            if (holder instanceof LivingEntity living
+                    && !(holder instanceof Player)
+                    && living.getMainHandItem() == en.getValue().gun())
+                GunState.setJam(en.getValue().gun(), null); // mobs cannot clear jams: auto-clear
             return true;
         });
-        if (now % 200 == 0) LAST_FIRED.entrySet().removeIf(en -> now - en.getValue().tick() > 200);
+        if (now % 200 == 0) LAST_FIRED.values().forEach(q -> q.removeIf(f -> now - f.tick() > 200));
     }
     private static boolean jamEnabled(Profile prof) {
         return Config.ENABLE_JAM.get() && prof != null && prof.jam;
@@ -102,8 +117,9 @@ public final class Events {
         String current = ArcanaCompat.currentAmmoId(gun, base);
         if (current == null) return;
         String last = ArcanaCompat.lastSeen(gun);
-        if (last == null) { ArcanaCompat.remember(gun, current); return; }
         if (current.equals(last)) return;
+        // First sighting also validates: a pre-existing mismatch (login,
+        // pickup) must not freeze stale queue/mag state until next switch.
         int total = TarkovTacz.totalRounds(gun);
         List<GunState.Round> q = GunState.queue(gun);
         boolean queueMatches = !q.isEmpty() && q.get(0).ammoId().equals(current);
@@ -131,19 +147,25 @@ public final class Events {
         Long last = LAST_MAG_PACKET.get(player.getUUID());
         if (last != null && now - last < 5) return; // packet spam guard
         LAST_MAG_PACKET.put(player.getUUID(), now);
-        onReload(new GunReloadEvent(player, player.getMainHandItem(), net.minecraftforge.fml.LogicalSide.SERVER));
+        handleReload(player, player.getMainHandItem(), () -> {}, true);
     }
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void onReload(GunReloadEvent e) {
         if (e.getLogicalSide().isClient() || !(e.getEntity() instanceof ServerPlayer player)) return;
-        ItemStack gun = e.getGunItemStack();
+        handleReload(player, e.getGunItemStack(), () -> e.setCanceled(true), false);
+    }
+    private static void handleReload(ServerPlayer player, ItemStack gun, Runnable cancel, boolean viaPacket) {
         Profile prof = TarkovTacz.profileOf(gun);
         if (prof == null || !prof.enabled) return;
         checkArcanaSwitch(gun);
-        if (jamEnabled(prof) && GunState.jam(gun) != null) { e.setCanceled(true); msg(player, "msg.tarkovtacz.jammed"); return; }
+        if (jamEnabled(prof) && GunState.jam(gun) != null) { cancel.run(); msg(player, "msg.tarkovtacz.jammed"); return; }
+        CHECK_TASKS.remove(player.getUUID()); // reload supersedes mag check
+        if (CLEAR_TASKS.containsKey(player.getUUID()) || INTERNAL_TASKS.containsKey(player.getUUID())) {
+            cancel.run(); return;
+        }
         MagTask existing = MAG_TASKS.get(player.getUUID());
         if (existing != null) {
-            e.setCanceled(true);
+            cancel.run();
             if (existing.gun() != gun) return; // reloading another gun: do not fast-toggle its task
             long now0 = now();
             if (!existing.fast() && now0 - existing.startTick() >= 10) { // double-tap: faster, old mag dropped
@@ -160,32 +182,49 @@ public final class Events {
         if (magazineFeed) {
             ItemStack candidate = findMagazine(player, gun, prof, false);
             if (candidate.isEmpty() && !Config.MAG_FALLBACK_LOOSE.get()) {
-                e.setCanceled(true);
+                cancel.run();
                 msg(player, "msg.tarkovtacz.no_magazine", prof.family);
                 return;
             }
             if (!candidate.isEmpty()) {
                 // swapping to a magazine with no more rounds than the current one is pointless
                 int currentMagRounds = Math.max(0, TarkovTacz.totalRounds(gun)
-                    - (IGun.getIGunOrNull(gun) != null && IGun.getIGunOrNull(gun).hasBulletInBarrel(gun) ? 1 : 0));
+                    - TarkovTacz.chamberRounds(gun));
                 if (GunState.queue(candidate).size() <= currentMagRounds) {
-                    e.setCanceled(true);
+                    cancel.run();
                     msg(player, "msg.tarkovtacz.no_better_magazine");
                     return;
                 }
-                e.setCanceled(true);
+                cancel.run();
                 double seconds = TarkovTacz.indexOf(gun).map(i -> {
                     var feed = i.getGunData().getReloadData().getFeed();
                     return (double) (TarkovTacz.totalRounds(gun) == 0 ? feed.getEmptyTime() : feed.getTacticalTime());
                 }).orElse(2.0);
                 int cap = GunState.magCapacity(candidate);
                 double capFactor = cap >= 100 ? 1.6 : cap >= 60 ? 1.3 : cap >= 40 ? 1.1 : 1.0;
-                long ticks = Math.max(10, Math.round(seconds * 20 * prof.reloadMul * capFactor * armReloadFactor(player)));
+                long ticks = reloadTicks(seconds, prof.reloadMul * capFactor * armReloadFactor(player));
                 long now = now();
                 MAG_TASKS.put(player.getUUID(), new MagTask(gun, gunIdOf(gun), now + ticks, now, false));
                 player.level().playSound(null, player.blockPosition(), SoundEvents.CROSSBOW_LOADING_START, SoundSource.PLAYERS, 0.6f, 0.8f);
                 return;
             }
+        }
+        if (viaPacket && !explosive(gun, prof) && !player.getAbilities().instabuild) {
+            // TaCZ never started this reload (its canReload cannot see
+            // pocket/container loose ammo), so run our own timed reload
+            // consuming from every loose-ammo location. Also covers
+            // magazine-feed fallback-to-loose with only stored ammo.
+            if (INTERNAL_TASKS.containsKey(player.getUUID())) return;
+            String caliberKey = AmmoTypes.canonicalCaliber(caliberOf(gun));
+            if (TarkovTacz.findLooseAmmoByCaliber(player, caliberKey) == null) return;
+            double seconds = TarkovTacz.indexOf(gun).map(i -> {
+                var feed = i.getGunData().getReloadData().getFeed();
+                return (double) (TarkovTacz.totalRounds(gun) == 0 ? feed.getEmptyTime() : feed.getTacticalTime());
+            }).orElse(2.0);
+            long ticks = reloadTicks(seconds, prof.reloadMul * armReloadFactor(player));
+            INTERNAL_TASKS.put(player.getUUID(), new InternalTask(gun, gunIdOf(gun), now() + ticks));
+            player.level().playSound(null, player.blockPosition(), SoundEvents.CROSSBOW_LOADING_START, SoundSource.PLAYERS, 0.6f, 0.8f);
+            return;
         }
         // internal feed: snapshot inventory ammo for queue reconstruction at finish.
         // Slot -1 is the offhand (TaCZ may consume from there); the gun stack
@@ -196,17 +235,76 @@ public final class Events {
             snapshotSlots(player, gun)));
     }
 
-    private static Map<Integer, SlotAmmo> snapshotSlots(ServerPlayer player, ItemStack gun) {
-        Map<Integer, SlotAmmo> slots = new HashMap<>();
-        List<ItemStack> items = player.getInventory().items;
-        for (int i = -1; i < items.size(); i++) {
-            ItemStack s = i < 0 ? player.getOffhandItem() : items.get(i);
+    /** Reload duration clamped: gunpack seconds / config multipliers at
+     *  extremes must not overflow into an instant (or never) reload. */
+    static long reloadTicks(double seconds, double mul) {
+        double t = seconds * 20 * mul;
+        if (Double.isNaN(t) || t <= 0) return 40;
+        return Math.max(10, Math.min(12000, Math.round(t)));
+    }
+    private static void completeInternalReload(ServerPlayer player, InternalTask task) {
+        if (!player.isAlive() || player.isSpectator() || player.getAbilities().instabuild
+                || player.containerMenu != player.inventoryMenu) return;
+        ItemStack gun = task.gun();
+        Profile prof = TarkovTacz.profileOf(gun);
+        if (prof == null || !prof.enabled || explosive(gun, prof)) return;
+        int total = TarkovTacz.totalRounds(gun);
+        int baseCap = "magazine".equals(prof.feed) ? TarkovTacz.standardCapacity(gun)
+            : TarkovTacz.indexOf(gun).map(i -> i.getGunData().getAmmoAmount()).orElse(total);
+        IGun iGun = IGun.getIGunOrNull(gun);
+        int capTotal = baseCap + (total > 0 ? TarkovTacz.chamberRounds(gun) : 0);
+        int need = Math.max(0, capTotal - total);
+        String caliberKey = AmmoTypes.canonicalCaliber(caliberOf(gun));
+        List<GunState.Round> queue = GunState.resync(GunState.queue(gun), total, caliberOf(gun));
+        java.util.List<GunState.Round> rounds =
+            TarkovTacz.consumeLooseRounds(player, caliberKey, need);
+        queue.addAll(rounds);
+        int loaded = rounds.size();
+        if (loaded == 0) { msg(player, "msg.tarkovtacz.no_loose_ammo"); return; }
+        GunState.setQueue(gun, queue);
+        TarkovTacz.syncCounts(gun, total + loaded);
+        GunState.tag(gun).putBoolean("checked", false);
+        player.level().playSound(null, player.blockPosition(), SoundEvents.CROSSBOW_LOADING_END, SoundSource.PLAYERS, 0.7f, 0.9f);
+        player.getInventory().setChanged();
+        syncStatus(player);
+    }
+    /** Aggregate loose-ammo counts by round identity across every
+     *  location the player controls. Slot-based snapshots fabricated
+     *  consumed types when stacks moved between slots during reload;
+     *  aggregate diff only sees rounds actually leaving the player. */
+    private static Map<String, SlotAmmo> snapshotSlots(ServerPlayer player, ItemStack gun) {
+        Map<String, SlotAmmo> out = new LinkedHashMap<>();
+        List<ItemStack> stacks = new ArrayList<>(player.getInventory().items);
+        stacks.add(player.getOffhandItem());
+        stacks.add(player.containerMenu.getCarried());
+        if (Loadout.overhaulEnabled()) stacks.addAll(Loadout.pocketContents(player));
+        for (ItemStack worn : PlayerData.equippedStacks(player))
+            if (worn.getItem() instanceof ContainerItem ci && !ci.secure)
+                for (var pl : GridStore.load(worn)) stacks.add(pl.stack);
+        List<ItemStack> carried = new ArrayList<>(player.getInventory().items);
+        carried.add(player.getOffhandItem());
+        for (ItemStack c : carried)
+            if (c.getItem() instanceof ContainerItem ci && !ci.secure)
+                for (var pl : GridStore.load(c)) stacks.add(pl.stack);
+        for (ItemStack s : stacks) {
+            if (s == null || s.isEmpty()) continue;
             IAmmo a = IAmmo.getIAmmoOrNull(s);
-            if (a != null && a.isAmmoOfGun(gun, s)) slots.put(i, new SlotAmmo(String.valueOf(a.getAmmoId(s)), GunState.ammoTypeOf(s), GunState.ammoDefOf(s, String.valueOf(a.getAmmoId(s))).id(), s.getCount(), false));
-            IAmmoBox box = s.getItem() instanceof IAmmoBox b ? b : null;
-            if (box != null && box.isAmmoBoxOfGun(gun, s)) slots.put(i, new SlotAmmo(String.valueOf(box.getAmmoId(s)), AmmoType.FMJ, AmmoTypes.representative(String.valueOf(box.getAmmoId(s)), AmmoType.FMJ).id(), box.getAmmoCount(s), true));
+            if (a != null && a.isAmmoOfGun(gun, s)) {
+                String ammoId = String.valueOf(a.getAmmoId(s));
+                String defId = GunState.ammoDefOf(s, ammoId).id();
+                String key = ammoId + "|" + defId;
+                out.merge(key, new SlotAmmo(ammoId, GunState.ammoTypeOf(s), defId, s.getCount(), false),
+                    (x, y) -> new SlotAmmo(x.ammoId(), x.type(), x.ammoTypeId(), x.count() + y.count(), false));
+            }
+            if (s.getItem() instanceof IAmmoBox box && box.isAmmoBoxOfGun(gun, s)) {
+                String ammoId = String.valueOf(box.getAmmoId(s));
+                String defId = AmmoTypes.representative(ammoId, AmmoType.FMJ).id();
+                String key = ammoId + "|" + defId;
+                out.merge(key, new SlotAmmo(ammoId, AmmoType.FMJ, defId, box.getAmmoCount(s), true),
+                    (x, y) -> new SlotAmmo(x.ammoId(), x.type(), x.ammoTypeId(), x.count() + y.count(), x.box()));
+            }
         }
-        return slots;
+        return out;
     }
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void onFinishReload(GunFinishReloadEvent e) {
@@ -227,23 +325,11 @@ public final class Events {
             queue = GunState.resync(GunState.queue(gun), TarkovTacz.totalRounds(gun), caliberOf(gun));
         } else {
             List<GunState.Round> consumed = new ArrayList<>();
-            List<ItemStack> items = player.getInventory().items;
-            List<Map.Entry<Integer, SlotAmmo>> ordered = new ArrayList<>(snap.slots().entrySet());
-            ordered.sort(Comparator.comparingInt(en -> en.getKey() < 0 ? Integer.MAX_VALUE : en.getKey()));
-            for (Map.Entry<Integer, SlotAmmo> en : ordered) {
-                int idx = en.getKey(); SlotAmmo before = en.getValue();
-                int nowCount = 0;
-                if (idx < items.size()) {
-                    ItemStack s = idx < 0 ? player.getOffhandItem() : items.get(idx);
-                    if (before.box()) {
-                        IAmmoBox box = s.getItem() instanceof IAmmoBox b ? b : null;
-                        if (box != null && before.ammoId().equals(String.valueOf(box.getAmmoId(s)))) nowCount = box.getAmmoCount(s);
-                    } else {
-                        IAmmo a = IAmmo.getIAmmoOrNull(s);
-                        if (a != null && before.ammoId().equals(String.valueOf(a.getAmmoId(s))) && before.type() == GunState.ammoTypeOf(s)
-                                && before.ammoTypeId().equals(GunState.ammoDefOf(s, before.ammoId()).id())) nowCount = s.getCount();
-                    }
-                }
+            Map<String, SlotAmmo> nowSlots = snapshotSlots(player, gun);
+            for (Map.Entry<String, SlotAmmo> en : snap.slots().entrySet()) {
+                SlotAmmo before = en.getValue();
+                SlotAmmo nowAmmo = nowSlots.get(en.getKey());
+                int nowCount = nowAmmo == null ? 0 : nowAmmo.count();
                 for (int i = 0; i < Math.max(0, before.count() - nowCount); i++)
                     consumed.add(new GunState.Round(before.ammoId(), before.type(), before.ammoTypeId()));
             }
@@ -260,7 +346,7 @@ public final class Events {
             int baseCap = "magazine".equals(prof.feed) ? TarkovTacz.standardCapacity(gun)
                 : TarkovTacz.indexOf(gun).map(i -> i.getGunData().getAmmoAmount()).orElse(total);
             IGun iGun = IGun.getIGunOrNull(gun);
-            int barrel = (iGun != null && iGun.hasBulletInBarrel(gun)) ? 1 : 0;
+            int barrel = TarkovTacz.chamberRounds(gun);
             int capTotal = baseCap + barrel;
             if (total > capTotal) {
                 List<GunState.Round> full = GunState.resync(queue, total, caliberOf(gun));
@@ -283,8 +369,8 @@ public final class Events {
         if (typesEnabled && snap != null && snap.gun() == gun) {
             int capTotal = ("magazine".equals(prof.feed) ? TarkovTacz.standardCapacity(gun)
                 : TarkovTacz.indexOf(gun).map(i -> i.getGunData().getAmmoAmount()).orElse(total))
-                + ((IGun.getIGunOrNull(gun) != null && IGun.getIGunOrNull(gun).hasBulletInBarrel(gun)) ? 1 : 0);
-            Map<Integer, SlotAmmo> remaining = snapshotSlots(player, gun);
+                + TarkovTacz.chamberRounds(gun);
+            Map<String, SlotAmmo> remaining = snapshotSlots(player, gun);
             if (total < capTotal && !remaining.isEmpty())
                 SNAPSHOTS.put(player.getUUID(), new Snapshot(gun, snap.gunId(), total, finalQueue, remaining));
             else SNAPSHOTS.remove(player.getUUID());
@@ -302,12 +388,14 @@ public final class Events {
     }
     private static int currentMagRounds(ItemStack gun) {
         IGun g = IGun.getIGunOrNull(gun);
-        return Math.max(0, TarkovTacz.totalRounds(gun) - (g != null && g.hasBulletInBarrel(gun) ? 1 : 0));
+        return Math.max(0, TarkovTacz.totalRounds(gun) - TarkovTacz.chamberRounds(gun));
     }
     private static void completeMagSwap(ServerPlayer player, MagTask task) {
+        if (!player.isAlive() || player.isSpectator() || player.getAbilities().instabuild
+                || player.containerMenu != player.inventoryMenu) return;
         ItemStack gun = task.gun();
         Profile prof = TarkovTacz.profileOf(gun);
-        if (prof == null) return;
+        if (prof == null || !prof.enabled) return;
         var candOpt = MagSearch.findBest(player, gun, prof, false);
         if (candOpt.isEmpty()) { msg(player, "msg.tarkovtacz.no_magazine", prof.family); return; }
         MagSearch.Candidate candRef = candOpt.get();
@@ -340,7 +428,7 @@ public final class Events {
         int total = TarkovTacz.totalRounds(gun);
         List<GunState.Round> oldQueue = GunState.resync(GunState.queue(gun), total, caliberOf(gun));
         IGun iGun = IGun.getIGunOrNull(gun);
-        boolean barrel = iGun != null && iGun.hasBulletInBarrel(gun) && total > 0;
+        boolean barrel = TarkovTacz.chamberRounds(gun) > 0 && total > 0;
         List<GunState.Round> oldMagQueue = new ArrayList<>(
             barrel && !oldQueue.isEmpty() ? oldQueue.subList(1, oldQueue.size()) : oldQueue);
         oldMagQueue.addAll(GunState.drainOverflow(gun)); // over-queue rounds stay with the old magazine
@@ -411,6 +499,8 @@ public final class Events {
         if (shooter instanceof ServerPlayer sp) {
             MagTask task = MAG_TASKS.get(sp.getUUID());
             if (task != null && task.gun() == gun) { e.setCanceled(true); return; } // hands are busy swapping mags
+            InternalTask internal = INTERNAL_TASKS.get(sp.getUUID());
+            if (internal != null && internal.gun() == gun) { e.setCanceled(true); return; }
         }
         if (jamEnabled(prof) && GunState.jam(gun) != null) {
             e.setCanceled(true);
@@ -454,11 +544,11 @@ public final class Events {
         LivingEntity shooter = e.getShooter();
         if (shooter != null && !(shooter instanceof Player) && !Config.APPLY_TO_MOBS.get()) return;
         if (shooter instanceof Player p && p.getAbilities().instabuild) {
-            LAST_FIRED.remove(p.getUUID()); // creative: queue/wear/heat untouched, no def damage
-            return;
+            return; // creative: queue/wear/heat untouched, no def damage
         }
         List<GunState.Round> q = GunState.queue(gun);
         String currentAmmoId = ArcanaCompat.currentAmmoId(gun, caliberOf(gun));
+        if (currentAmmoId == null) currentAmmoId = ArcanaCompat.lastSeen(gun); // ambiguous scan: last known
         if (currentAmmoId == null) currentAmmoId = caliberOf(gun);
         AmmoTypes.AmmoDef fired = AmmoTypes.resolve(currentAmmoId, null, AmmoType.FMJ);
         String firedAmmoId = currentAmmoId;
@@ -485,8 +575,10 @@ public final class Events {
         GunState.setHeat(gun, GunState.heat(gun) + Config.HEAT_PER_SHOT.get());
         GunState.tag(gun).putDouble("magCondition", Math.max(0, GunState.magConditionInGun(gun) - 0.005));
         if (shooter != null) {
-            LAST_FIRED.put(shooter.getUUID(), new Fired(fired.type(), fired.id(), firedAmmoId, gunIdOf(gun), now(),
+            var firedQueue = LAST_FIRED.computeIfAbsent(shooter.getUUID(), k -> new java.util.ArrayDeque<>());
+            firedQueue.addLast(new Fired(fired.type(), fired.id(), firedAmmoId, gunIdOf(gun), now(),
                 AmmoTypes.parseAmmoId(firedAmmoId).named()));
+            while (firedQueue.size() > 64) firedQueue.pollFirst();
             spawnGlowTrail(shooter, fired);
         }
         GunState.tag(gun).putBoolean("checked", false); // count changed: re-check to know exactly
@@ -528,10 +620,19 @@ public final class Events {
         LivingEntity attacker = e.getAttacker();
         if (attacker == null || !Config.ENABLE_AMMO_TYPES.get()) return;
         if (!(attacker instanceof Player) && !Config.APPLY_TO_MOBS.get()) return;
-        Fired fired = LAST_FIRED.get(attacker.getUUID());
-        if (fired == null || now() - fired.tick() > 100) return;
+        // FIFO: the oldest unconsumed shot is the one landing now; a
+        // single-slot map let a later shot overwrite a projectile still
+        // in flight and apply the wrong def to its hit.
+        var firedQueue = LAST_FIRED.get(attacker.getUUID());
+        if (firedQueue == null) return;
+        firedQueue.removeIf(f -> now() - f.tick() > 100);
+        Fired fired = null;
+        for (var it = firedQueue.iterator(); it.hasNext();) {
+            Fired f = it.next();
+            if (f.gunId().equals(String.valueOf(e.getGunId()))) { fired = f; it.remove(); break; }
+        }
+        if (fired == null) return;
         if (GunState.isExplosiveCaliber(fired.ammoId())) return; // grenade/rocket damage untouched
-        if (!fired.gunId().equals(String.valueOf(e.getGunId()))) return;
         Profile prof = profileByGunId(fired.gunId());
         if (prof != null && (!prof.enabled || !prof.ammoTypes)) return;
         AmmoTypes.AmmoDef def = AmmoTypes.resolve(fired.ammoId(), fired.ammoTypeId(), fired.type());
@@ -571,7 +672,8 @@ public final class Events {
         ItemStack hand = player.getMainHandItem();
         if (IGun.getIGunOrNull(hand) == null && !(hand.getItem() instanceof MagazineItem)) return;
         if (hand.getItem() instanceof MagazineItem && !Config.ENABLE_MAGAZINES.get()) return;
-        if (CHECK_TASKS.containsKey(player.getUUID())) return;
+        if (CHECK_TASKS.containsKey(player.getUUID()) || MAG_TASKS.containsKey(player.getUUID())
+                || INTERNAL_TASKS.containsKey(player.getUUID()) || CLEAR_TASKS.containsKey(player.getUUID())) return;
         CHECK_TASKS.put(player.getUUID(), new CheckTask(hand, now() + 20));
         msg(player, "msg.tarkovtacz.mag_checking");
     }
@@ -599,7 +701,9 @@ public final class Events {
         ItemStack gun = player.getMainHandItem();
         String jam = GunState.jam(gun);
         if (jam == null || IGun.getIGunOrNull(gun) == null) return;
-        if (CLEAR_TASKS.containsKey(player.getUUID())) return;
+        if (CLEAR_TASKS.containsKey(player.getUUID()) || MAG_TASKS.containsKey(player.getUUID())
+                || INTERNAL_TASKS.containsKey(player.getUUID())) return;
+        CHECK_TASKS.remove(player.getUUID());
         int ticks;
         try { ticks = JamMath.JamType.valueOf(jam.toUpperCase()).clearTicks; }
         catch (IllegalArgumentException ex) { GunState.setJam(gun, null); return; } // corrupt jam tag: clear it
@@ -610,6 +714,7 @@ public final class Events {
         ItemStack gun = task.gun();
         if (!task.jam().equals(GunState.jam(gun))) return; // jam state changed meanwhile: do not eject a round
         GunState.setJam(gun, null);
+        if (player.getAbilities().instabuild || player.isSpectator()) return; // no round ejection in creative
         if (!task.jam().equals("stuck")) { // eject the dud / stuck round
             int total = TarkovTacz.totalRounds(gun);
             List<GunState.Round> q = GunState.resync(GunState.queue(gun), total, caliberOf(gun));
@@ -655,18 +760,55 @@ public final class Events {
                 msg(player, "msg.tarkovtacz.mag_reloading", (now - mag.startTick()) * 100 / total);
             }
         }
+        InternalTask internal = INTERNAL_TASKS.get(player.getUUID());
+        if (internal != null) {
+            if (player.getMainHandItem() != internal.gun() || player.isDeadOrDying())
+                INTERNAL_TASKS.remove(player.getUUID());
+            else if (now >= internal.finishTick()) {
+                INTERNAL_TASKS.remove(player.getUUID());
+                completeInternalReload(player, internal);
+            }
+        }
         ClearTask clear = CLEAR_TASKS.get(player.getUUID());
         if (clear != null) {
             if (player.getMainHandItem() != clear.gun() || player.isDeadOrDying()) CLEAR_TASKS.remove(player.getUUID());
             else if (now >= clear.finishTick()) { CLEAR_TASKS.remove(player.getUUID()); completeClearJam(player, clear); }
         }
-        if ((now + player.getId()) % 20 == 0) { // cooling (all slots, incl. offhand)
-            var inv = player.getInventory();
-            for (int i = 0; i < inv.getContainerSize(); i++) {
-                ItemStack s = inv.getItem(i);
-                if (IGun.getIGunOrNull(s) != null && GunState.heat(s) > 0) GunState.setHeat(s, GunState.heat(s) - 2);
-            }
+        if ((now + player.getId()) % 20 == 0) coolStoredGuns(player);
+    }
+
+    /** Heat cooling everywhere a gun can sit: inventory, pockets, worn
+     *  and carried containers (pocket/worn guns used to stay hot forever). */
+    private static boolean coolStack(ItemStack s) {
+        if (IGun.getIGunOrNull(s) != null && GunState.heat(s) > 0) {
+            GunState.setHeat(s, GunState.heat(s) - 2);
+            return true;
         }
+        return false;
+    }
+    private static boolean coolPlacements(ItemStack container) {
+        var placements = GridStore.load(container);
+        boolean changed = false;
+        for (var pl : placements) if (!pl.isRaw() && coolStack(pl.stack)) changed = true;
+        if (changed) GridStore.save(container, placements);
+        return changed;
+    }
+    private static void coolStoredGuns(ServerPlayer player) {
+        var inv = player.getInventory();
+        for (int i = 0; i < inv.getContainerSize(); i++) coolStack(inv.getItem(i));
+        if (Loadout.overhaulEnabled()) {
+            ItemStack pockets = Loadout.pocketsStack(player);
+            if (coolPlacements(pockets)) Loadout.setPocketsStack(player, pockets);
+        }
+        for (PlayerData.EquipSlot slot : PlayerData.EquipSlot.values()) {
+            ItemStack worn = PlayerData.get(player, slot);
+            if (PlayerData.slotOf(worn) == slot && coolPlacements(worn))
+                PlayerData.set(player, slot, worn);
+        }
+        List<ItemStack> all = new ArrayList<>(inv.items);
+        all.add(player.getOffhandItem());
+        for (ItemStack c : all)
+            if (c.getItem() instanceof ContainerItem ci && !ci.secure) coolPlacements(c);
     }
 
     // ---------- tooltip ----------
@@ -748,11 +890,44 @@ public final class Events {
             if (!s.isEmpty()) TarkovTacz.giveOrDrop(player, s);
         }
     }
+    /** Menu-close return that is safe when dead/disconnected: secure
+     *  pouch goes to the stash, everything else drops (giveOrDrop drops
+     *  for dead/disconnected players instead of writing to a corpse or
+     *  an already-saved inventory). */
+    public static void returnMenuStack(Player player, ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return;
+        boolean gone = !player.isAlive()
+            || (player instanceof ServerPlayer sp && sp.hasDisconnected());
+        if (gone && player instanceof ServerPlayer sp && Config.SECURE_POUCH_KEEP.get()
+                && stack.getItem() instanceof ContainerItem ci && ci.secure) {
+            stashPouch(sp, stack);
+            return;
+        }
+        TarkovTacz.giveOrDrop(player, stack);
+    }
+    /** Restore stashed pouches once there is a fitting free slot
+     *  (End return / menu-close stash must not wait for relog). */
+    private static void restorePouchStashIfRoom(ServerPlayer player) {
+        var data = persistentData(player);
+        if (!data.contains(POUCH_STASH_KEY)) return;
+        boolean room = player.getOffhandItem().isEmpty();
+        for (int i = 0; i <= Loadout.MAIN_LAST && !room; i++)
+            if (player.getInventory().getItem(i).isEmpty()
+                    && Loadout.fitsInventorySlot(i,
+                        new ItemStack(TarkovTacz.SECURE_POUCH.get()))) room = true;
+        if (room) restorePouchStash(player);
+    }
     private static void stashPouch(ServerPlayer player, ItemStack pouch) {
         var data = persistentData(player);
         net.minecraft.nbt.ListTag stash = data.contains(POUCH_STASH_KEY)
             ? data.getList(POUCH_STASH_KEY, net.minecraft.nbt.Tag.TAG_COMPOUND) : new net.minecraft.nbt.ListTag();
-        stash.add(pouch.save(new net.minecraft.nbt.CompoundTag()));
+        // Split over-max counts: stack NBT count is a byte and would wrap.
+        while (!pouch.isEmpty()) {
+            int chunk = Math.min(pouch.getCount(), Math.max(1, pouch.getMaxStackSize()));
+            ItemStack part = pouch.copy(); part.setCount(chunk);
+            pouch.shrink(chunk);
+            stash.add(part.save(new net.minecraft.nbt.CompoundTag()));
+        }
         data.put(POUCH_STASH_KEY, stash);
     }
     @SubscribeEvent
@@ -766,20 +941,68 @@ public final class Events {
             player.containerMenu.setCarried(ItemStack.EMPTY);
         }
     }
+    private static void addDropSplit(ServerPlayer player, java.util.Collection<ItemEntity> drops, ItemStack stack) {
+        // Item entity NBT count is a byte: count>127 drops would wrap and vanish.
+        while (!stack.isEmpty()) {
+            int chunk = Math.min(stack.getCount(), Math.max(1, stack.getMaxStackSize()));
+            ItemStack part = stack.copy(); part.setCount(chunk);
+            stack.shrink(chunk);
+            drops.add(new ItemEntity(player.level(), player.getX(), player.getY(), player.getZ(), part));
+        }
+    }
+    /** Pull secure pouches out of a container's grid (legacy/corrupt
+     *  nesting) so death-keep still applies; mutates the container. */
+    private static List<ItemStack> extractNestedPouches(ItemStack container) {
+        List<ItemStack> out = new ArrayList<>();
+        if (!(container.getItem() instanceof ContainerItem)) return out;
+        var placements = GridStore.load(container);
+        boolean changed = false;
+        for (int i = placements.size() - 1; i >= 0; i--) {
+            ItemStack s = placements.get(i).stack;
+            if (s.getItem() instanceof ContainerItem ci && ci.secure) {
+                out.add(s);
+                placements.remove(i);
+                changed = true;
+            }
+        }
+        if (changed) GridStore.save(container, placements);
+        return out;
+    }
     @SubscribeEvent
     public static void onDrops(LivingDropsEvent e) {
         if (!(e.getEntity() instanceof ServerPlayer player)) return;
-        // Worn rig/backpack drop with the rest of the inventory. Secure pouch
-        // is carried-only (not equippable), so no interaction with pouch keep.
-        for (ItemStack worn : PlayerData.extractAllForDeath(player))
-            e.getDrops().add(new ItemEntity(player.level(), player.getX(), player.getY(), player.getZ(), worn));
+        List<ItemStack> nestedPouches = new ArrayList<>();
+        // Worn rig/backpack drop with the rest of the inventory.
+        for (ItemStack worn : PlayerData.extractAllForDeath(player)) {
+            nestedPouches.addAll(extractNestedPouches(worn));
+            addDropSplit(player, e.getDrops(), worn);
+        }
         // Pocket contents drop like inventory (this event does not fire
         // under keepInventory, which is exactly the desired behavior).
         // Raw unknown-item entries stay stored and move to the clone.
-        for (ItemStack s : Loadout.extractPockets(player))
-            e.getDrops().add(new ItemEntity(player.level(), player.getX(), player.getY(), player.getZ(), s));
-        if (!Config.SECURE_POUCH_KEEP.get()) return;
-        List<ItemStack> pouches = new ArrayList<>();
+        for (ItemStack s : Loadout.extractPockets(player)) {
+            nestedPouches.addAll(extractNestedPouches(s));
+            addDropSplit(player, e.getDrops(), s);
+        }
+        // Split any over-max vanilla drops too, and rescue pouches nested
+        // inside dropped containers.
+        List<ItemEntity> extra = new ArrayList<>();
+        for (ItemEntity drop : e.getDrops()) {
+            nestedPouches.addAll(extractNestedPouches(drop.getItem()));
+            ItemStack s = drop.getItem();
+            if (s.getCount() > Math.max(1, s.getMaxStackSize())) {
+                ItemStack excess = s.copy();
+                excess.setCount(s.getCount() - Math.max(1, s.getMaxStackSize()));
+                s.setCount(Math.max(1, s.getMaxStackSize()));
+                addDropSplit(player, extra, excess);
+            }
+        }
+        e.getDrops().addAll(extra);
+        if (!Config.SECURE_POUCH_KEEP.get()) {
+            for (ItemStack pouch : nestedPouches) addDropSplit(player, e.getDrops(), pouch);
+            return;
+        }
+        List<ItemStack> pouches = new ArrayList<>(nestedPouches);
         e.getDrops().removeIf(drop -> {
             if (drop.getItem().getItem() instanceof ContainerItem ci && ci.secure) {
                 pouches.add(drop.getItem());
@@ -790,7 +1013,7 @@ public final class Events {
         for (ItemStack pouch : pouches) stashPouch(player, pouch);
     }
     private static void clearPlayerState(UUID uuid) {
-        SNAPSHOTS.remove(uuid); MAG_TASKS.remove(uuid); CLEAR_TASKS.remove(uuid);
+        SNAPSHOTS.remove(uuid); MAG_TASKS.remove(uuid); CLEAR_TASKS.remove(uuid); INTERNAL_TASKS.remove(uuid);
         LAST_FIRED.remove(uuid); CHECK_TASKS.remove(uuid); PENDING_STARTER.remove(uuid);
         SHOT_COUNTER.remove(uuid);
         LAST_MAG_PACKET.remove(uuid);
@@ -814,7 +1037,19 @@ public final class Events {
             BodyHealth.save(e.getEntity(), body);
         }
         if (e.getEntity() instanceof ServerPlayer cloneSp) syncStatus(cloneSp);
-        if (!e.isWasDeath()) return;
+        if (!e.isWasDeath()) {
+            // End return: move any pouch stash to the clone (no dup) and
+            // restore it when there is room instead of waiting for relog.
+            var origData = persistentData(e.getOriginal());
+            var cloneData = persistentData(e.getEntity());
+            if (origData.contains(POUCH_STASH_KEY)) {
+                cloneData.put(POUCH_STASH_KEY, origData.get(POUCH_STASH_KEY).copy());
+                origData.remove(POUCH_STASH_KEY);
+            }
+            if (e.getEntity() instanceof ServerPlayer cloneSp2)
+                restorePouchStashIfRoom(cloneSp2);
+            return;
+        }
         var data = persistentData(e.getOriginal());
         if (!data.contains(POUCH_STASH_KEY)) return;
         net.minecraft.nbt.ListTag stash = data.getList(POUCH_STASH_KEY, net.minecraft.nbt.Tag.TAG_COMPOUND);
@@ -828,18 +1063,25 @@ public final class Events {
     @SubscribeEvent
     public static void onLogin(PlayerEvent.PlayerLoggedInEvent e) {
         if (e.getEntity() instanceof ServerPlayer sp) {
-            restorePouchStash(sp); // pouch stashed on disconnect/menu close
-            if (!Loadout.overhaulEnabled()) evacuatePockets(sp);
-            else processLoadout(sp, now(), true);
+            // Dead on login (death screen disconnect): stash/pockets wait
+            // for respawn clone; giving to the corpse would lose them.
+            if (sp.isAlive()) {
+                restorePouchStash(sp); // pouch stashed on disconnect/menu close
+                if (!Loadout.overhaulEnabled()) evacuatePockets(sp);
+                else processLoadout(sp, now(), true);
+            }
             if (AmmoTypes.sourceJson() != null)
                 com.nekoyukke.tarkovtacz.net.Net.sendTypes(sp, AmmoTypes.sourceJson());
-            if (MagazineNames.sourceJson() != null)
-                com.nekoyukke.tarkovtacz.net.Net.sendMagazineNames(sp, MagazineNames.sourceJson());
-            if (com.nekoyukke.tarkovtacz.grid.ItemSizeConfig.sourceJson() != null)
-                com.nekoyukke.tarkovtacz.net.Net.sendItemSizes(sp,
-                    com.nekoyukke.tarkovtacz.grid.ItemSizeConfig.sourceJson());
-            for (int i = 0; i < sp.getInventory().getContainerSize(); i++)
-                trimOverCapacity(sp, sp.getInventory().getItem(i));
+            // Broken server table = EMPTY table: sync "{}" so the client
+            // matches the server instead of keeping its local table.
+            com.nekoyukke.tarkovtacz.net.Net.sendMagazineNames(sp,
+                MagazineNames.sourceJson() != null ? MagazineNames.sourceJson() : "{}");
+            com.nekoyukke.tarkovtacz.net.Net.sendItemSizes(sp,
+                com.nekoyukke.tarkovtacz.grid.ItemSizeConfig.sourceJson() != null
+                    ? com.nekoyukke.tarkovtacz.grid.ItemSizeConfig.sourceJson() : "{}");
+            if (sp.isAlive())
+                for (int i = 0; i < sp.getInventory().getContainerSize(); i++)
+                    trimOverCapacity(sp, sp.getInventory().getItem(i));
             applyMedicalConfig();
             syncStatus(sp);
         }
@@ -854,7 +1096,7 @@ public final class Events {
         int total = TarkovTacz.totalRounds(gun);
         int baseCap = TarkovTacz.indexOf(gun).map(i -> i.getGunData().getAmmoAmount()).orElse(total);
         IGun iGun = IGun.getIGunOrNull(gun);
-        int capTotal = baseCap + ((iGun != null && iGun.hasBulletInBarrel(gun)) ? 1 : 0);
+        int capTotal = baseCap + TarkovTacz.chamberRounds(gun);
         if (total <= capTotal) return;
         List<GunState.Round> full = GunState.resync(GunState.queue(gun), total, caliberOf(gun));
         Map<String, Integer> grouped = new LinkedHashMap<>();
@@ -867,9 +1109,22 @@ public final class Events {
     }
     @SubscribeEvent
     public static void onLogout(PlayerEvent.PlayerLoggedOutEvent e) {
-        // Last chance for a cursor-carried secure pouch (menu removed()
-        // normally handles it; this covers menus we do not own).
-        if (e.getEntity() instanceof ServerPlayer sp) stashCarriedPouchIfNoRoom(sp);
+        if (e.getEntity() instanceof ServerPlayer sp) {
+            // Player data saves before menu removed() on disconnect:
+            // persist menu-held state now or it is lost.
+            if (sp.containerMenu instanceof LoadoutMenu loadout)
+                loadout.returnCraftingForLogout();
+            if (sp.containerMenu instanceof ChestGridMenu chest)
+                saveSearchState(sp, chest);
+            ItemStack carried = sp.containerMenu.getCarried();
+            if (Config.SECURE_POUCH_KEEP.get()
+                    && carried.getItem() instanceof ContainerItem ci && ci.secure) {
+                stashPouch(sp, carried);
+                sp.containerMenu.setCarried(ItemStack.EMPTY);
+            } else {
+                stashCarriedPouchIfNoRoom(sp);
+            }
+        }
         clearPlayerState(e.getEntity().getUUID());
     }
 
@@ -897,28 +1152,37 @@ public final class Events {
                 CommandSourceStack src = ctx.getSource(); // console-usable
                 java.nio.file.Path file = AmmoTypes.configFile();
                 if (file == null) { src.sendSystemMessage(Component.literal("[tarkovtacz] no config file")); return 0; }
+                // Each table reloads independently: a broken ammo file
+                // must not block fixing names/sizes (and vice versa).
                 String err = AmmoTypes.loadFromFile(file);
-                if (err != null) {
+                if (err != null)
                     src.sendSystemMessage(Component.literal("[tarkovtacz] ammo_types.json error (old definitions kept): " + err));
-                    return 0;
-                }
-                com.nekoyukke.tarkovtacz.net.Net.broadcastTypes(AmmoTypes.sourceJson());
-                // Same reload covers the other config tables (names, sizes):
-                // broken files degrade to fallback names / 1x1 sizes and say so.
+                else
+                    com.nekoyukke.tarkovtacz.net.Net.broadcastTypes(AmmoTypes.sourceJson());
                 String nameErr = MagazineNames.configFile() == null ? null
                     : MagazineNames.loadFromFile(MagazineNames.configFile());
                 if (nameErr != null)
                     src.sendSystemMessage(Component.literal("[tarkovtacz] magazine_names.json error: " + nameErr));
-                else
-                    com.nekoyukke.tarkovtacz.net.Net.broadcastMagazineNames(MagazineNames.sourceJson());
+                // Broken table = EMPTY on the server: broadcast "{}" so
+                // clients match instead of keeping their local table.
+                com.nekoyukke.tarkovtacz.net.Net.broadcastMagazineNames(
+                    MagazineNames.sourceJson() != null ? MagazineNames.sourceJson() : "{}");
                 var sizeFile = com.nekoyukke.tarkovtacz.grid.ItemSizeConfig.configFile();
                 String sizeErr = sizeFile == null ? null
                     : com.nekoyukke.tarkovtacz.grid.ItemSizeConfig.loadFromFile(sizeFile);
                 if (sizeErr != null)
                     src.sendSystemMessage(Component.literal("[tarkovtacz] item_sizes.json error: " + sizeErr));
-                else
-                    com.nekoyukke.tarkovtacz.net.Net.broadcastItemSizes(
-                        com.nekoyukke.tarkovtacz.grid.ItemSizeConfig.sourceJson());
+                com.nekoyukke.tarkovtacz.net.Net.broadcastItemSizes(
+                    com.nekoyukke.tarkovtacz.grid.ItemSizeConfig.sourceJson() != null
+                        ? com.nekoyukke.tarkovtacz.grid.ItemSizeConfig.sourceJson() : "{}");
+                // Sizes/dims may have changed under open menus: close them.
+                var server = src.getServer();
+                if (server != null)
+                    for (var sp : server.getPlayerList().getPlayers())
+                        if (sp.containerMenu instanceof LoadoutMenu
+                                || sp.containerMenu instanceof GridMenu
+                                || sp.containerMenu instanceof ChestGridMenu)
+                            sp.closeContainer();
                 src.sendSystemMessage(Component.literal("[tarkovtacz] reloaded " + AmmoTypes.all().size()
                     + " ammo types, " + MagazineNames.familyCount() + " magazine name families, item sizes"));
                 return 1;
@@ -1142,12 +1406,15 @@ public final class Events {
         if (gun == null || !player.getInventory().contains(gun)) return;
         if (GunState.peek(gun).getBoolean("starterMagGiven")) return;
         Profile prof = TarkovTacz.profileOf(gun);
-        if (prof == null || !prof.enabled || !"magazine".equals(prof.feed)) return;
-        if (!findMagazine(player, gun, prof, true).isEmpty()) return;
-        if (player.getInventory().getFreeSlot() < 0) return; // no room: retry on next pickup, flag untouched
-        GunState.tag(gun).putBoolean("starterMagGiven", true);
+        if (prof == null || !prof.enabled || !"magazine".equals(prof.feed) || explosive(gun, prof)) return;
+        // Fitting magazine anywhere (not just search scope) counts.
+        if (MagSearch.findBest(player, gun, prof, true, MagSearch.Scope.ALL).isPresent()) return;
         int cap = TarkovTacz.standardCapacity(gun);
-        TarkovTacz.giveOrDrop(player, TarkovTacz.makeMagazine(prof.family, Math.min(cap, prof.capFor(prof.family))));
+        ItemStack starter = TarkovTacz.makeMagazine(prof.family, Math.min(cap, prof.capFor(prof.family)));
+        if (!MagSearch.hasReturnSpace(player, starter, MagSearch.Scope.ALL, null))
+            return; // no room anywhere: retry on next pickup, flag untouched
+        GunState.tag(gun).putBoolean("starterMagGiven", true);
+        MagSearch.returnMagazine(player, starter, MagSearch.Scope.ALL);
         msg(player, "msg.tarkovtacz.starter_magazine", prof.family);
     }
 
@@ -1160,7 +1427,17 @@ public final class Events {
     private static final Map<UUID, Integer> LAST_STATUS_FLAGS = new ConcurrentHashMap<>();
     private record PendingLethal(net.minecraft.world.damagesource.DamageSource source, long dueTick) {}
     private static final Map<UUID, PendingLethal> PENDING_LETHAL = new ConcurrentHashMap<>();
-    private static final Map<UUID, String[]> LAST_EQUIP_SNAPSHOT = new ConcurrentHashMap<>();
+    private static final Map<UUID, int[]> LAST_EQUIP_SNAPSHOT = new ConcurrentHashMap<>();
+    private static int stackHash(ItemStack s) {
+        if (s == null || s.isEmpty()) return 0;
+        int h = s.getItem().hashCode() * 31 + s.getCount();
+        if (s.hasTag()) h = h * 31 + s.getTag().hashCode();
+        return h;
+    }
+    private static boolean syncable(ItemStack s) {
+        return s == null || s.isEmpty() || !s.hasTag()
+            || s.getTag().toString().length() <= 180_000;
+    }
     private static boolean bleedGuard = false;
     private static boolean limbKillGuard = false;
 
@@ -1184,6 +1461,8 @@ public final class Events {
     public static double totalWeightKg(ServerPlayer player) {
         double kg = Weights.totalWeightKg(player);
         kg += Weights.weightOf(player.containerMenu.getCarried());
+        if (player.containerMenu instanceof LoadoutMenu lm)
+            for (ItemStack s : lm.craftStacks()) kg += Weights.weightOf(s);
         for (ItemStack worn : PlayerData.equippedStacks(player)) kg += Weights.weightOf(worn);
         for (ItemStack s : Loadout.pocketContents(player)) kg += Weights.weightOf(s);
         return kg;
@@ -1213,13 +1492,18 @@ public final class Events {
         ItemStack rig = PlayerData.get(player, PlayerData.EquipSlot.RIG);
         ItemStack backpack = PlayerData.get(player, PlayerData.EquipSlot.BACKPACK);
         ItemStack pockets = Loadout.pocketsStack(player);
-        String[] snapshot = {rig.isEmpty() ? "" : rig.save(new net.minecraft.nbt.CompoundTag()).toString(),
-                             backpack.isEmpty() ? "" : backpack.save(new net.minecraft.nbt.CompoundTag()).toString(),
-                             pockets.save(new net.minecraft.nbt.CompoundTag()).toString()};
-        String[] last = LAST_EQUIP_SNAPSHOT.put(player.getUUID(), snapshot);
-        boolean rigChanged = last == null || !last[0].equals(snapshot[0]);
-        boolean backpackChanged = last == null || !last[1].equals(snapshot[1]);
-        boolean pocketsChanged = last == null || last.length < 3 || !last[2].equals(snapshot[2]);
+        // Hash-based change detection: stringifying three containers
+        // every sync was the tick cost with huge-NBT contents.
+        int[] snapshot = {stackHash(rig), stackHash(backpack), stackHash(pockets)};
+        int[] last = LAST_EQUIP_SNAPSHOT.put(player.getUUID(), snapshot);
+        boolean rigChanged = last == null || last[0] != snapshot[0];
+        boolean backpackChanged = last == null || last[1] != snapshot[1];
+        boolean pocketsChanged = last == null || last.length < 3 || last[2] != snapshot[2];
+        // Payload guard: a giant-NBT container must not disconnect the
+        // client; send empty mirror instead (reload detection degrades).
+        if (rigChanged && !syncable(rig)) rig = ItemStack.EMPTY;
+        if (backpackChanged && !syncable(backpack)) backpack = ItemStack.EMPTY;
+        if (pocketsChanged && !syncable(pockets)) pockets = ItemStack.EMPTY;
         com.nekoyukke.tarkovtacz.net.Net.sendStatus(player,
             new com.nekoyukke.tarkovtacz.net.Net.StatusSync(kg, hp, bleed, fracture, heavyBleed,
                 limbEnabled && body.inPain(),
@@ -1230,7 +1514,17 @@ public final class Events {
                 rigChanged, rigChanged ? rig : ItemStack.EMPTY,
                 backpackChanged, backpackChanged ? backpack : ItemStack.EMPTY,
                 Loadout.overhaulEnabled(), Loadout.weaponSlotsEnabled(),
-                pocketsChanged, pocketsChanged ? pockets : ItemStack.EMPTY));
+                pocketsChanged, pocketsChanged ? pockets : ItemStack.EMPTY,
+                String.join(",", Config.PRIMARY_WEAPON_TYPES.get()),
+                String.join(",", Config.SIDEARM_WEAPON_TYPES.get()),
+                Config.QUICK_SLOT_ALLOW_GUNS.get(),
+                Config.MAG_SEARCH_SCOPE.get(),
+                (Config.ENABLE_MAGAZINES.get() ? 1 : 0)
+                    | (Config.ENABLE_JAM.get() ? 2 : 0)
+                    | (Config.ENABLE_AMMO_TYPES.get() ? 4 : 0)
+                    | (Config.ENABLE_EQUIP.get() ? 8 : 0)
+                    | (Config.ENABLE_GRID.get() ? 16 : 0)
+                    | (Config.ENABLE_CHEST_GRID.get() ? 32 : 0)));
     }
     private static void processWeightAndBody(ServerPlayer player, long now) {
         if ((now + player.getId()) % 10 != 0) return;
@@ -1239,22 +1533,27 @@ public final class Events {
         BodyHealth body = BodyHealth.load(player);
         boolean bodyDirty = false;
         boolean limbEnabled = Config.ENABLE_LIMB_DAMAGE.get();
+        boolean bleedChanged = false;
         if (!limbEnabled) {
             // Disabled mid-game: penalties/bleeding stop, HUD hides, and a
             // blacked vital part is restored to 1 so re-enabling (or the
             // stored state) cannot soft-lock the player. State is kept.
             if (body.restoreVitalFloor()) bodyDirty = true;
+            // Track vanilla HP while disabled too, or healing done with
+            // limb damage off lands on limbs all at once when re-enabled.
+            LAST_HEALTH.put(player.getUUID(), player.getHealth());
+            LAST_MAX_HEALTH.put(player.getUUID(), player.getMaxHealth());
         } else if (!creative && !spectator && player.isAlive()) {
+            // Re-arm lethal state (disconnect/mode flip before the
+            // pending kill tick must not leave head/thorax 0 alive).
+            if (body.isLethal()) scheduleLethal(player, player.damageSources().magic(), now);
             if (body.painkillerTicks() > 0) { body.tickPainkiller(10); bodyDirty = true; }
             body.tickFreshWounds(10);
             // Blacked stomach: energy/hydration drain much faster (EFT x5).
             if (body.isBlackedOut(BodyHealth.Part.STOMACH))
                 player.causeFoodExhaustion(0.02f);
             // Pain (fracture/blacked/heavy bleed, no painkiller): no sprint (EFT).
-            if (body.inPain() && (body.isFractured(BodyHealth.Part.LEG_L)
-                    || body.isFractured(BodyHealth.Part.LEG_R)
-                    || body.isBlackedOut(BodyHealth.Part.LEG_L)
-                    || body.isBlackedOut(BodyHealth.Part.LEG_R)) && player.isSprinting())
+            if (body.inPain() && player.isSprinting())
                 player.setSprinting(false);
             // Bleeding every 40 ticks (2s). Cadence must use the same offset
             // as the 10-tick gate: (now+id)%40==0 is reachable for every id.
@@ -1262,18 +1561,20 @@ public final class Events {
             // non-blacked part; head/thorax bleeding to 0 does not kill
             // until total HP is exhausted or more damage lands.
             if ((now + player.getId()) % 40 == 0 && body.anyBleeding()) {
-                boolean lethal = body.applyBleedTick(
-                    Config.LIGHT_BLEED_RATE.get().floatValue(),
-                    Config.HEAVY_BLEED_RATE.get().floatValue());
-                bodyDirty = true;
-                BodyHealth.save(player, body); bodyDirty = false;
-                if (lethal) {
-                    scheduleLethal(player, player.damageSources().magic(), now);
-                } else {
-                    bleedGuard = true;
-                    try { player.hurt(player.damageSources().magic(), 0.5f); }
-                    finally { bleedGuard = false; }
-                    player.causeFoodExhaustion(body.anyHeavyBleeding() ? 0.1f : 0.05f);
+                float light = Config.LIGHT_BLEED_RATE.get().floatValue();
+                float heavy = Config.HEAVY_BLEED_RATE.get().floatValue();
+                if (body.bleedDrain(light, heavy) > 0) {
+                    boolean lethal = body.applyBleedTick(light, heavy);
+                    bleedChanged = true; // HUD sync below (bodyDirty is cleared by save)
+                    BodyHealth.save(player, body);
+                    if (lethal) {
+                        scheduleLethal(player, player.damageSources().magic(), now);
+                    } else {
+                        bleedGuard = true;
+                        try { player.hurt(player.damageSources().magic(), 0.5f); }
+                        finally { bleedGuard = false; }
+                        player.causeFoodExhaustion(body.anyHeavyBleeding() ? 0.1f : 0.05f);
+                    }
                 }
             }
             // Vanilla healing (food regen, potions) restores limbs too,
@@ -1328,7 +1629,7 @@ public final class Events {
             | (creative ? 4 : 0) | (spectator ? 8 : 0);
         Integer lastFlags = LAST_STATUS_FLAGS.put(player.getUUID(), flags);
         Float lastKg = LAST_WEIGHT.get(player.getUUID());
-        if (bodyDirty || lastKg == null || Math.abs(lastKg - kg) > 0.1
+        if (bodyDirty || bleedChanged || lastKg == null || Math.abs(lastKg - kg) > 0.1
                 || lastFlags == null || lastFlags != flags) {
             LAST_WEIGHT.put(player.getUUID(), (float) kg);
             syncStatus(player, kg);
@@ -1526,21 +1827,30 @@ public final class Events {
     private static int insertIntoLoadoutGrids(ServerPlayer player, ItemStack stack) {
         if (stack.isEmpty() || stack.getItem() instanceof ContainerItem) return stack.getCount();
         ItemStack moving = stack.copy();
-        int[] dims = Loadout.pocketDims();
-        ItemStack pockets = Loadout.pocketsStack(player);
-        int leftover = GridStore.insert(pockets, dims[0], dims[1], moving);
-        if (leftover < moving.getCount()) {
-            Loadout.setPocketsStack(player, pockets);
-            moving.setCount(leftover);
+        // Pockets only while the overhaul is on: with it off there is no
+        // loadout screen, so filing items there made them invisible.
+        if (Loadout.overhaulEnabled()) {
+            Loadout.sanitizePockets(player, s -> TarkovTacz.giveOrDrop(player, s));
+            int[] dims = Loadout.pocketDims();
+            ItemStack pockets = Loadout.pocketsStack(player);
+            int leftover = GridStore.insert(pockets, dims[0], dims[1], moving);
+            if (leftover < moving.getCount()) {
+                Loadout.setPocketsStack(player, pockets);
+                moving.setCount(leftover);
+            }
+            if (moving.isEmpty()) return 0;
         }
-        if (moving.isEmpty()) return 0;
-        if (Config.ENABLE_EQUIP.get()) {
+        if (Config.ENABLE_EQUIP.get() && Config.ENABLE_GRID.get()) {
             for (PlayerData.EquipSlot slot : PlayerData.EquipSlot.values()) {
                 ItemStack worn = PlayerData.get(player, slot);
                 if (PlayerData.slotOf(worn) != slot) continue;
                 ContainerItem ci = (ContainerItem) worn.getItem();
-                GridStore.sanitize(worn, ci.cols(), ci.rows(), s -> TarkovTacz.giveOrDrop(player, s));
-                leftover = GridStore.insert(worn, ci.cols(), ci.rows(), moving);
+                // Persist sanitize ejections before inserting: discarding
+                // the copy after ejecting duplicated them every 10 ticks.
+                if (GridStore.sanitize(worn, ci.cols(), ci.rows(),
+                        s -> TarkovTacz.giveOrDrop(player, s))
+                        && !PlayerData.set(player, slot, worn)) continue;
+                int leftover = GridStore.insert(worn, ci.cols(), ci.rows(), moving);
                 if (leftover < moving.getCount()) {
                     if (!PlayerData.set(player, slot, worn)) continue;
                     moving.setCount(leftover);
@@ -1585,28 +1895,49 @@ public final class Events {
         processLoadout(player, now, false);
     }
     /**
-     * Enforcement + migration, every 10 ticks, only with no menu open (so
-     * it never fights a chest/grid/loadout screen or another mod's GUI;
-     * foreign insertions are re-filed after the screen closes).
-     * Creative/spectator are exempt. Nothing is ever deleted: items that
-     * fit nowhere stay exactly where they are.
+     * Enforcement + migration, every 10 ticks. Main-inventory sorting
+     * only runs with no menu open (never fights a GUI). Weapon-slot
+     * enforcement also runs under foreign menus (otherwise opening any
+     * chest made violations permanent), but not under our own
+     * loadout/grid/chest menus, whose mayPlace rules already guard and
+     * whose section dummies would diverge. Creative/spectator exempt
+     * from enforcement; pocket evacuation (overhaul off) still applies
+     * so items never strand invisible. Nothing is ever deleted: items
+     * that fit nowhere stay exactly where they are.
      */
     private static void processLoadout(ServerPlayer player, long now, boolean force) {
         if (!force && (now + player.getId()) % 10 != 0) return;
+        if (!player.isAlive() || player.isSpectator()) return;
+        restorePouchStashIfRoom(player);
         boolean overhaul = Loadout.overhaulEnabled();
         boolean weapons = Loadout.weaponSlotsEnabled();
+        if (!overhaul && Loadout.hasPockets(player)) evacuatePockets(player);
         if (!overhaul && !weapons) return;
-        if (!player.isAlive() || player.isSpectator() || player.getAbilities().instabuild) return;
-        if (player.containerMenu != player.inventoryMenu) return;
+        if (player.getAbilities().instabuild) return;
+        boolean menuOpen = player.containerMenu != player.inventoryMenu;
+        boolean ownMenu = player.containerMenu instanceof LoadoutMenu
+            || player.containerMenu instanceof GridMenu
+            || player.containerMenu instanceof ChestGridMenu;
         boolean changed = false;
         var inv = player.getInventory();
-        if (weapons) {
+        if (weapons && !ownMenu) {
             for (int slot = 0; slot <= Loadout.QUICK_LAST; slot++) {
                 ItemStack s = inv.getItem(slot);
                 if (s.isEmpty()) continue;
+                // Never move the held gun out from under an active
+                // reload/jam-clear/mag-check task (identity check would
+                // cancel it); enforcement retries after the task ends.
+                if (slot == inv.selected && (MAG_TASKS.containsKey(player.getUUID())
+                        || INTERNAL_TASKS.containsKey(player.getUUID())
+                        || CLEAR_TASKS.containsKey(player.getUUID())
+                        || CHECK_TASKS.containsKey(player.getUUID())
+                        // Eating/drinking/charging: relocating the held
+                        // stack copies it while vanilla still consumes
+                        // the original (effect without consumption).
+                        || player.isUsingItem())) continue;
                 boolean ok = Loadout.isWeaponSlot(slot)
                     ? Loadout.fitsWeaponSlot(slot, s)
-                    : Loadout.fitsQuickSlot(s);
+                    : Loadout.fitsQuickSlot(s) && (!Loadout.isGun(s) || s.getCount() == 1);
                 if (!ok) {
                     ItemStack rest = relocateFromHotbar(player, s);
                     if (rest.getCount() != s.getCount() || rest.isEmpty() != s.isEmpty()) {
@@ -1616,7 +1947,7 @@ public final class Events {
                 }
             }
         }
-        if (overhaul) {
+        if (overhaul && !menuOpen) {
             for (int i = Loadout.MAIN_FIRST; i <= Loadout.MAIN_LAST; i++) {
                 ItemStack s = inv.getItem(i);
                 if (s.isEmpty() || s.getItem() instanceof ContainerItem) continue;
@@ -1727,6 +2058,8 @@ public final class Events {
                     != net.minecraft.world.level.block.state.properties.ChestType.SINGLE) {
                 BlockPos other = pos.relative(
                     net.minecraft.world.level.block.ChestBlock.getConnectedDirection(state));
+                if (!canUnlockAt(player, e.getLevel(), pos)
+                        || !canUnlockAt(player, e.getLevel(), other)) return;
                 canonical = pos.compareTo(other) <= 0 ? pos : other;
                 if (net.minecraft.world.level.block.ChestBlock.isChestBlockedAt(e.getLevel(), pos)
                         || net.minecraft.world.level.block.ChestBlock.isChestBlockedAt(e.getLevel(), other))
@@ -1734,6 +2067,7 @@ public final class Events {
                 unpackLoot(player, e.getLevel(), pos);
                 unpackLoot(player, e.getLevel(), other);
             } else {
+                if (!canUnlockAt(player, e.getLevel(), pos)) return;
                 if (net.minecraft.world.level.block.ChestBlock.isChestBlockedAt(e.getLevel(), pos)) return;
                 unpackLoot(player, e.getLevel(), pos);
             }
@@ -1746,6 +2080,7 @@ public final class Events {
                 BlockPos front = pos.relative(facing);
                 if (e.getLevel().getBlockState(front).isSolidRender(e.getLevel(), front)) return;
             }
+            if (!canUnlockAt(player, e.getLevel(), pos)) return;
             container = c;
             unpackLoot(player, e.getLevel(), pos);
         }
@@ -1774,6 +2109,13 @@ public final class Events {
                 return menu;
             }, title),
             buf -> ChestGridMenu.writeOpenData(buf, menuPos, cols, rows, cont.getContainerSize()));
+    }
+    /** Vanilla Lock NBT: locked containers need the key item. */
+    private static boolean canUnlockAt(ServerPlayer player,
+                                       net.minecraft.world.level.Level level, BlockPos pos) {
+        return !(level.getBlockEntity(pos)
+                instanceof net.minecraft.world.level.block.entity.BaseContainerBlockEntity be)
+            || be.canOpen(player);
     }
     private static void unpackLoot(ServerPlayer player, net.minecraft.world.level.Level level, BlockPos pos) {
         if (level.getBlockEntity(pos)

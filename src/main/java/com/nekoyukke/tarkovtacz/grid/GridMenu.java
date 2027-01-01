@@ -33,12 +33,17 @@ public class GridMenu extends AbstractContainerMenu {
     }
     public GridMenu(int id, Inventory inv, InteractionHand hand, UUID uuid, int cols, int rows, int equipOrdinal) {
         super(TarkovTacz.GRID_MENU.get(), id);
-        this.cols = cols; this.rows = rows; this.containerUuid = uuid; this.player = inv.player;
+        this.cols = Math.max(1, Math.min(32, cols)); this.rows = Math.max(1, Math.min(32, rows));
+        this.containerUuid = uuid; this.player = inv.player;
         this.equipOrdinal = equipOrdinal;
         if (equipOrdinal >= 0 && !inv.player.level().isClientSide) {
             ItemStack worn = com.nekoyukke.tarkovtacz.player.PlayerData.get(inv.player,
                 com.nekoyukke.tarkovtacz.player.PlayerData.EquipSlot.values()[equipOrdinal]);
-            if (matches(worn)) equipBox.setItem(0, worn);
+            // Corrupt kind-mismatched worn stack can never be written
+            // back; refuse to open it instead of duplicating contents.
+            if (matches(worn) && com.nekoyukke.tarkovtacz.player.PlayerData.slotOf(worn)
+                    == com.nekoyukke.tarkovtacz.player.PlayerData.EquipSlot.values()[equipOrdinal])
+                equipBox.setItem(0, worn);
             equipBaseline = snapshotOf(com.nekoyukke.tarkovtacz.player.PlayerData.get(player,
                 com.nekoyukke.tarkovtacz.player.PlayerData.EquipSlot.values()[equipOrdinal]));
         }
@@ -97,6 +102,8 @@ public class GridMenu extends AbstractContainerMenu {
             && containerUuid.equals(s.getTag().getUUID("tarkovtacz_uuid"));
     }
     @Override public boolean stillValid(Player p) {
+        try { if (!com.nekoyukke.tarkovtacz.Config.ENABLE_GRID.get()) return false; }
+        catch (RuntimeException ignored) {}
         if (!p.isAlive() || containerStack().isEmpty()) return false;
         if (equipOrdinal >= 0 && !p.level().isClientSide)
             // Divergence (reload/swap under the open menu) closes the menu
@@ -110,6 +117,9 @@ public class GridMenu extends AbstractContainerMenu {
     private class GridSlot extends Slot {
         GridSlot(Inventory inv, int idx, int x, int y) { super(inv, idx, x, y); }
         @Override public boolean mayPickup(Player p) { return !matches(getItem()) && super.mayPickup(p); }
+        @Override public boolean mayPlace(ItemStack s) {
+            return com.nekoyukke.tarkovtacz.player.Loadout.fitsInventorySlot(getContainerSlot(), s);
+        }
     }
 
     @Override public ItemStack quickMoveStack(Player p, int index) { ItemStack r = quickMoveInner(p, index); persistEquipped(); return r; }
@@ -162,7 +172,7 @@ public class GridMenu extends AbstractContainerMenu {
             if (hit >= 0) {
                 ItemStack moving = placements.get(hit).stack;
                 int before = moving.getCount();
-                player.getInventory().add(moving); // mutates count down
+                com.nekoyukke.tarkovtacz.player.Loadout.addToInventory(player, moving); // mutates count down, respects weapon slots
                 if (moving.isEmpty()) placements.remove(hit);
                 else if (moving.getCount() != before) placements.get(hit).stack = moving;
                 GridStore.save(container, placements);
@@ -222,7 +232,7 @@ public class GridMenu extends AbstractContainerMenu {
             // whole and the byte count would wrap on entity save.
             ItemStack carried = getCarried();
             if (carried.getCount() > carried.getMaxStackSize()) {
-                TarkovTacz.giveOrDrop(p, carried);
+                com.nekoyukke.tarkovtacz.Events.returnMenuStack(p, carried);
                 setCarried(ItemStack.EMPTY);
             }
         }
@@ -232,6 +242,15 @@ public class GridMenu extends AbstractContainerMenu {
     @Override public void clicked(int slotId, int button, ClickType type, Player p) {
         if (slotId == slots.size() - 1) return; // equip sync slot is display-only
         if (!p.level().isClientSide && !equipInSync()) return; // stale menu: no vanilla moves either
+        if (type == ClickType.SWAP && !p.level().isClientSide
+                && slotId >= 0 && slotId < slots.size() - 1 && button >= 0 && button <= 8) {
+            Slot slot = slots.get(slotId);
+            ItemStack hotbarStack = p.getInventory().getItem(button);
+            if ((!hotbarStack.isEmpty() && !slot.mayPlace(hotbarStack))
+                    || (!slot.getItem().isEmpty()
+                        && !com.nekoyukke.tarkovtacz.player.Loadout.fitsInventorySlot(button, slot.getItem())))
+                return;
+        }
         super.clicked(slotId, button, type, p);
         persistEquipped();
     }

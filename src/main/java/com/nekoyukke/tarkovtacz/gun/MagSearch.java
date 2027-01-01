@@ -59,11 +59,17 @@ public final class MagSearch {
         }
         public static Scope fromConfig() {
             try {
-                Scope scope = fromConfig(Config.MAG_SEARCH_SCOPE.get());
+                boolean synced = com.nekoyukke.tarkovtacz.net.Net.useSyncedConfig();
+                Scope scope = fromConfig(synced
+                    ? com.nekoyukke.tarkovtacz.net.Net.clientMagScope
+                    : Config.MAG_SEARCH_SCOPE.get());
                 // enableEquip=false: worn containers are inert storage
                 // (unequip with Shift+N/B to reach them), so the equipped
                 // scope is dropped from search and return alike.
-                if (!Config.ENABLE_EQUIP.get() && scope.includesEquipped())
+                boolean equip = synced
+                    ? com.nekoyukke.tarkovtacz.net.Net.clientEnableEquip
+                    : Config.ENABLE_EQUIP.get();
+                if (!equip && scope.includesEquipped())
                     scope = scope == ALL ? CONTAINERS : INVENTORY;
                 return scope;
             } catch (RuntimeException e) { return ALL; } // config not loaded yet
@@ -99,10 +105,21 @@ public final class MagSearch {
     /** Loaded rounds if the stack is a fitting magazine, else -1. */
     public static int score(ItemStack s, Profile prof, String caliber, boolean allowEmpty) {
         if (!(s.getItem() instanceof MagazineItem)) return -1;
-        List<GunState.Round> q = GunState.queue(s);
-        if (q.isEmpty() && !allowEmpty) return -1;
-        return FamilyTable.fits(GunState.magFamily(s), GunState.magAmmoId(s), q.isEmpty(),
-            prof.family, caliber) ? q.size() : -1;
+        // Over-cap magazines are not candidates at all: selecting one
+        // wasted the whole reload timer and then aborted, never trying
+        // the next magazine.
+        if (GunState.magCapacity(s) > prof.capFor(prof.family)) return -1;
+        int rounds = GunState.queueSize(s); // active + overflow
+        if (rounds == 0 && !allowEmpty) return -1;
+        // Every loaded round must match the gun caliber, not just head:
+        // a mixed-caliber queue would transmute tail rounds on fire.
+        String gunCal = AmmoTypes.canonicalCaliber(caliber);
+        for (GunState.Round r : GunState.queue(s))
+            if (!AmmoTypes.canonicalCaliber(r.ammoId()).equals(gunCal)) return -1;
+        if (!FamilyTable.fits(GunState.magFamily(s), GunState.magAmmoId(s), rounds == 0,
+            prof.family, caliber)) return -1;
+        // Effective rounds: an overfilled cap-10 mag is worth 10, not 100.
+        return Math.min(rounds, GunState.magCapacity(s));
     }
 
     // Tie-break after rounds: pockets first (legacy behavior), then worn rig,
@@ -134,8 +151,12 @@ public final class MagSearch {
         int offScore = score(player.getOffhandItem(), prof, caliber, allowEmpty);
         if (offScore >= 0) out.add(new Candidate(LocationKind.OFFHAND, -1, null, null, -1,
             player.getOffhandItem(), offScore, priority(LocationKind.OFFHAND, null), order[0]++));
-        // Pockets (v1.6.0) are always searched, like inventory slots.
-        {
+        // Pockets (v1.6.0) are searched like inventory slots, but only
+        // while the overhaul is on: with it off pockets are evacuated and
+        // must not act as invisible storage.
+        if (com.nekoyukke.tarkovtacz.player.Loadout.overhaulEnabled()) {
+            com.nekoyukke.tarkovtacz.player.Loadout.sanitizePockets(player,
+                stack -> TarkovTacz.giveOrDrop(player, stack));
             ItemStack pockets = com.nekoyukke.tarkovtacz.player.Loadout.pocketsStack(player);
             List<GridStore.Placement> placements = GridStore.load(pockets);
             for (int i = 0; i < placements.size(); i++) {
@@ -154,6 +175,9 @@ public final class MagSearch {
         if (scope.includesEquipped()) {
             for (PlayerData.EquipSlot slot : PlayerData.EquipSlot.values()) {
                 ItemStack worn = PlayerData.get(player, slot);
+                // Corrupt kind mismatch: never sanitize a copy we cannot
+                // write back (ejections would duplicate).
+                if (PlayerData.slotOf(worn) != slot) continue;
                 // Re-place grown guns before indexing placements, and write
                 // back so extract() sees the same indices.
                 if (sanitizeContainer(player, worn)) PlayerData.set(player, slot, worn);
@@ -227,6 +251,17 @@ public final class MagSearch {
      * a match: removing them is equivalent and cannot duplicate or lose items.
      */
     public static ItemStack extract(ServerPlayer player, Candidate c) {
+        ItemStack removed = extractInner(player, c);
+        // Corrupt count>1 magazine stack: the swap consumes one magazine;
+        // hand the excess back instead of discarding it with the stack.
+        if (removed.getCount() > 1) {
+            ItemStack excess = removed.copy(); excess.setCount(removed.getCount() - 1);
+            removed.setCount(1);
+            TarkovTacz.giveOrDrop(player, excess);
+        }
+        return removed;
+    }
+    private static ItemStack extractInner(ServerPlayer player, Candidate c) {
         if (c == null) return ItemStack.EMPTY;
         switch (c.kind()) {
             case INVENTORY_SLOT -> {
@@ -326,9 +361,43 @@ public final class MagSearch {
      */
     public static ReturnResult returnMagazine(ServerPlayer player, ItemStack mag, Scope scope) {
         if (mag == null || mag.isEmpty()) return ReturnResult.INVENTORY;
+        // Reserve the fallback slot first: sanitize ejections during the
+        // grid attempts below giveOrDrop into free slots and could take
+        // the last fitting one hasReturnSpace counted on, dropping the
+        // magazine despite the pre-check. Park a copy there; grid homes
+        // still win, the parked copy is cleared on success.
+        int parkSlot = -1;
+        for (int i = 0; i <= 35; i++)
+            if (player.getInventory().getItem(i).isEmpty()
+                    && com.nekoyukke.tarkovtacz.player.Loadout.fitsInventorySlot(i, mag)) {
+                parkSlot = i; break;
+            }
+        boolean parkOffhand = parkSlot < 0 && player.getOffhandItem().isEmpty();
+        if (parkSlot < 0 && !parkOffhand) return returnMagazineInner(player, mag, scope, true);
+        if (parkSlot >= 0) player.getInventory().setItem(parkSlot, mag.copy());
+        else player.setItemSlot(EquipmentSlot.OFFHAND, mag.copy());
+        ItemStack working = mag.copy();
+        ReturnResult result = returnMagazineInner(player, working, scope, false);
+        if (result == ReturnResult.DROPPED) {
+            // No grid home: the parked copy is the magazine's home.
+            mag.setCount(0);
+            player.getInventory().setChanged();
+            return parkSlot >= 0 ? ReturnResult.INVENTORY : ReturnResult.OFFHAND;
+        }
+        if (parkSlot >= 0) player.getInventory().setItem(parkSlot, ItemStack.EMPTY);
+        else player.setItemSlot(EquipmentSlot.OFFHAND, ItemStack.EMPTY);
+        mag.setCount(working.getCount());
+        player.getInventory().setChanged();
+        return result;
+    }
+    private static ReturnResult returnMagazineInner(ServerPlayer player, ItemStack mag, Scope scope,
+                                                    boolean allowDrop) {
+        if (mag == null || mag.isEmpty()) return ReturnResult.INVENTORY;
         // Overhaul: magazines belong in pockets/rig, not loose in the
         // vanilla inventory (which would also risk landing in a weapon slot).
         if (com.nekoyukke.tarkovtacz.player.Loadout.overhaulEnabled()) {
+            com.nekoyukke.tarkovtacz.player.Loadout.sanitizePockets(player,
+                stack -> TarkovTacz.giveOrDrop(player, stack));
             int[] dims = com.nekoyukke.tarkovtacz.player.Loadout.pocketDims();
             ItemStack pockets = com.nekoyukke.tarkovtacz.player.Loadout.pocketsStack(player);
             int leftover = GridStore.insert(pockets, dims[0], dims[1], mag);
@@ -337,13 +406,19 @@ public final class MagSearch {
                 if (leftover == 0) return ReturnResult.INVENTORY;
                 mag.setCount(leftover);
             }
-        } else if (player.getInventory().add(mag) || mag.isEmpty()) return ReturnResult.INVENTORY;
+        } else {
+            com.nekoyukke.tarkovtacz.player.Loadout.addToInventory(player, mag);
+            if (mag.isEmpty()) return ReturnResult.INVENTORY;
+        }
         if (scope.includesEquipped()) {
             for (PlayerData.EquipSlot slot : PlayerData.EquipSlot.values()) {
                 ItemStack container = PlayerData.get(player, slot);
                 if (PlayerData.slotOf(container) != slot) continue;
                 ContainerItem ci = (ContainerItem) container.getItem();
-                sanitizeContainer(player, container);
+                // Persist sanitize ejections even if the insert then
+                // fails, or they duplicate on the next return/search.
+                if (sanitizeContainer(player, container)
+                        && !PlayerData.set(player, slot, container)) continue;
                 int leftover = GridStore.insert(container, ci.cols(), ci.rows(), mag);
                 if (leftover >= mag.getCount()) continue; // nothing inserted: discard copy
                 if (!PlayerData.set(player, slot, container)) continue; // cannot persist: try next
@@ -368,15 +443,18 @@ public final class MagSearch {
                 }
             }
         }
-        if (com.nekoyukke.tarkovtacz.player.Loadout.overhaulEnabled()
-                && (player.getInventory().add(mag) || mag.isEmpty()))
-            return ReturnResult.INVENTORY;
+        if (com.nekoyukke.tarkovtacz.player.Loadout.overhaulEnabled()) {
+            // Respect weapon/quick rules: the old magazine must not land
+            // in a weapon slot via vanilla add.
+            com.nekoyukke.tarkovtacz.player.Loadout.addToInventory(player, mag);
+            if (mag.isEmpty()) return ReturnResult.INVENTORY;
+        }
         if (player.getOffhandItem().isEmpty()) {
             player.setItemSlot(EquipmentSlot.OFFHAND, mag);
             player.getInventory().setChanged();
             return ReturnResult.OFFHAND;
         }
-        player.drop(mag, false);
+        if (allowDrop) player.drop(mag, false);
         return ReturnResult.DROPPED;
     }
 
@@ -390,6 +468,8 @@ public final class MagSearch {
     public static boolean hasReturnSpace(ServerPlayer player, ItemStack mag, Scope scope, Candidate freeing) {
         if (mag == null || mag.isEmpty()) return true;
         if (com.nekoyukke.tarkovtacz.player.Loadout.overhaulEnabled()) {
+            com.nekoyukke.tarkovtacz.player.Loadout.sanitizePockets(player,
+                stack -> TarkovTacz.giveOrDrop(player, stack));
             int[] dims = com.nekoyukke.tarkovtacz.player.Loadout.pocketDims();
             ItemStack pockets = com.nekoyukke.tarkovtacz.player.Loadout.pocketsStack(player);
             List<GridStore.Placement> placements = GridStore.load(pockets);
@@ -397,13 +477,23 @@ public final class MagSearch {
                     && freeing.placementIndex() >= 0 && freeing.placementIndex() < placements.size())
                 placements.remove(freeing.placementIndex());
             int[] size = ItemSizes.sizeOf(mag);
-            if (GridMath.findSpot(dims[0], dims[1], GridStore.rects(placements), size[0], size[1]) != null)
+            List<GridMath.Rect> repaired = new ArrayList<>();
+            for (GridMath.Rect r : GridMath.repair(dims[0], dims[1], GridStore.rects(placements)))
+                if (r != null) repaired.add(r);
+            if (GridMath.findSpot(dims[0], dims[1], repaired, size[0], size[1]) != null)
                 return true;
         }
-        if (player.getInventory().getFreeSlot() >= 0) return true;
+        // A free slot only counts if the magazine may actually sit there
+        // (weapon slots reject magazines under the slot rules).
+        for (int i = 0; i <= 35; i++)
+            if (player.getInventory().getItem(i).isEmpty()
+                    && com.nekoyukke.tarkovtacz.player.Loadout.fitsInventorySlot(i, mag))
+                return true;
         if (player.getOffhandItem().isEmpty()) return true;
-        if (freeing != null && (freeing.kind() == LocationKind.INVENTORY_SLOT
-                || freeing.kind() == LocationKind.OFFHAND)) return true;
+        if (freeing != null && freeing.kind() == LocationKind.OFFHAND) return true;
+        if (freeing != null && freeing.kind() == LocationKind.INVENTORY_SLOT
+                && com.nekoyukke.tarkovtacz.player.Loadout.fitsInventorySlot(freeing.inventorySlot(), mag))
+            return true;
         if (scope.includesEquipped()) {
             for (PlayerData.EquipSlot slot : PlayerData.EquipSlot.values()) {
                 int remove = freeing != null && freeing.kind() == LocationKind.EQUIPPED_CONTAINER

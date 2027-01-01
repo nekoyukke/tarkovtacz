@@ -86,13 +86,18 @@ public final class ItemSizeConfig {
         int[] s = table.itemClasses().get(norm(key));
         return s == null ? null : s.clone();
     }
-    /** First name-keyword size whose keyword appears in the item path, or null. */
+    /** Name-keyword size: longest matching keyword wins (specificity),
+     *  ties keep config order. Deterministic on client and server
+     *  (Map.copyOf iteration order was neither). */
     public static int[] nameKeyword(String itemPath) {
         if (itemPath == null) return null;
         String path = itemPath.toLowerCase(Locale.ROOT);
+        Map.Entry<String, int[]> best = null;
         for (Map.Entry<String, int[]> en : table.nameKeywords().entrySet())
-            if (!en.getKey().isEmpty() && path.contains(en.getKey())) return en.getValue().clone();
-        return null;
+            if (!en.getKey().isEmpty() && path.contains(en.getKey())
+                    && (best == null || en.getKey().length() > best.getKey().length()))
+                best = en;
+        return best == null ? null : best.getValue().clone();
     }
     /** Container grid dimensions from config; null when absent/broken so the
      *  caller keeps its registration default (contents are never squeezed). */
@@ -167,7 +172,7 @@ public final class ItemSizeConfig {
             int[] s = size(en.getValue(), maxDim);
             if (s != null) out.put(norm(en.getKey()), s);
         }
-        return Map.copyOf(out);
+        return Collections.unmodifiableMap(new LinkedHashMap<>(out));
     }
 
     /** [w,h] or "WxH"; clamped to [1,maxDim]; null when unparseable. */
@@ -198,9 +203,9 @@ public final class ItemSizeConfig {
             table = parseTable(json);
             sourceJson = json;
             return null;
-        } catch (IllegalArgumentException e) {
+        } catch (IllegalArgumentException | StackOverflowError e) {
             table = EMPTY; sourceJson = null;
-            return e.getMessage() + "; 1x1 fallback sizes used";
+            return "invalid item_sizes.json; 1x1 fallback sizes used";
         }
     }
 
@@ -211,6 +216,11 @@ public final class ItemSizeConfig {
             if (!Files.exists(file)) {
                 Files.createDirectories(file.getParent());
                 Files.writeString(file, defaultJson());
+            }
+            if (Files.size(file) > MAX_JSON_BYTES) {
+                String err = replaceFromJson(null);
+                localTable = table; localJson = sourceJson; serverApplied = false;
+                return err;
             }
             String err = replaceFromJson(Files.readString(file));
             localTable = table; localJson = sourceJson; serverApplied = false;

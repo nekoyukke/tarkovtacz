@@ -57,6 +57,10 @@ public final class ArcanaCompat {
     public static boolean writeCurrentAmmoId(CompoundTag tag, String oldAmmoId, String newAmmoId) {
         if (tag == null || oldAmmoId == null || newAmmoId == null || oldAmmoId.equals(newAmmoId))
             return false;
+        // Only rewrite an entry that looks like an Arcana selection (a
+        // named ammo id). A unique string equal to the base caliber id
+        // is just as likely unrelated attachment/script data.
+        if (!AmmoTypes.parseAmmoId(oldAmmoId).named()) return false;
         List<CompoundTag> holders = new ArrayList<>();
         List<String> keys = new ArrayList<>();
         findHolders(tag, oldAmmoId, holders, keys);

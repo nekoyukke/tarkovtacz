@@ -94,6 +94,13 @@ public final class MedicalItems {
         @Override public ItemStack finishUsingItem(ItemStack stack, Level level, LivingEntity entity) {
             if (level.isClientSide || !(entity instanceof Player player)) return stack;
             if (!Config.ENABLE_LIMB_DAMAGE.get() || player.isSpectator() || !player.isAlive()) return stack;
+            // Charge-based items are stacksTo(1); a crafted/given count>1
+            // stack would duplicate its pool/uses when one is consumed.
+            if (!consumeWholeItem() && stack.getCount() > 1 && !player.getAbilities().instabuild) {
+                ItemStack excess = stack.copy(); excess.setCount(stack.getCount() - 1);
+                stack.setCount(1);
+                com.nekoyukke.tarkovtacz.TarkovTacz.giveOrDrop(player, excess);
+            }
             BodyHealth body = BodyHealth.load(player);
             if (!canUse(body, stack) || !applyEffect(player, body, stack)) {
                 if (failMsgKey() != null) msg(player, failMsgKey());
@@ -197,16 +204,18 @@ public final class MedicalItems {
         public static int pool(ItemStack stack) {
             int max = Math.max(0, medkitMaxCharges);
             if (stack == null || stack.isEmpty() || !stack.hasTag()) return max;
+            // Stored pool is not clamped to the current config cap:
+            // lowering medkitCharges must not permanently erase pool.
             if (stack.getTag().contains(POOL_KEY))
-                return Math.max(0, Math.min(max, stack.getTag().getInt(POOL_KEY)));
+                return Math.max(0, Math.min(1_000_000, stack.getTag().getInt(POOL_KEY)));
             if (stack.getTag().contains(CHARGES_KEY))
-                return Math.max(0, Math.min(max, stack.getTag().getInt(CHARGES_KEY) * 25));
+                return Math.max(0, Math.min(1_000_000, stack.getTag().getInt(CHARGES_KEY) * 25));
             return max;
         }
 
         public static void setPool(ItemStack stack, int pool) {
             stack.getOrCreateTag().putInt(POOL_KEY,
-                Math.max(0, Math.min(Math.max(0, medkitMaxCharges), pool)));
+                Math.max(0, Math.min(1_000_000, pool)));
             stack.getTag().remove(CHARGES_KEY);
         }
 
@@ -277,7 +286,8 @@ public final class MedicalItems {
             int max = Math.max(0, cmsMaxUses);
             if (stack == null || stack.isEmpty() || !stack.hasTag()
                     || !stack.getTag().contains(USES_KEY)) return max;
-            return Math.max(0, Math.min(max, stack.getTag().getInt(USES_KEY)));
+            // Not clamped to current cap (config lowering must not erase uses).
+            return Math.max(0, Math.min(1_000_000, stack.getTag().getInt(USES_KEY)));
         }
 
         @Override protected boolean applyEffect(Player player, BodyHealth body, ItemStack stack) {

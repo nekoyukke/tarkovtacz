@@ -15,15 +15,15 @@ public final class Profile {
     // resolve() runs on tooltip/render paths; cache per gun until config changes.
     // Callers must not mutate the returned profile.
     private static final Map<String, Profile> CACHE = new HashMap<>();
-    private static int cacheConfigHash = Integer.MIN_VALUE;
+    private static List<String> cacheConfig = null;
 
     public static Profile resolve(String gunId, String gunPath, String ammoId, String autoFeed) {
         return resolve(gunId, gunPath, ammoId, autoFeed, null);
     }
     public static Profile resolve(String gunId, String gunPath, String ammoId, String autoFeed, String gunType) {
-        int hash = Config.PROFILES.get().hashCode();
+        List<String> config = List.copyOf(Config.PROFILES.get());
         synchronized (CACHE) {
-            if (hash != cacheConfigHash) { CACHE.clear(); cacheConfigHash = hash; }
+            if (!config.equals(cacheConfig)) { CACHE.clear(); cacheConfig = config; }
             Profile hit = CACHE.get(gunId + "|" + ammoId + "|" + autoFeed + "|" + gunType);
             if (hit != null) return hit;
         }
@@ -72,7 +72,10 @@ public final class Profile {
         entries.sort(Comparator.comparingInt(Entry::score));
         for (Entry e : entries) {
             Map<String, String> kv = e.kv();
-            if (kv.containsKey("family")) { p.family = kv.get("family"); p.familyRule = "config:" + (e.score() >= 1000 ? "exact" : "pattern"); }
+            if (kv.containsKey("family") && !kv.get("family").isBlank()) {
+                p.family = kv.get("family").trim();
+                p.familyRule = "config:" + (e.score() >= 1000 ? "exact" : "pattern");
+            }
             if (kv.containsKey("feed") && ("magazine".equals(kv.get("feed")) || "internal".equals(kv.get("feed")))) p.feed = kv.get("feed");
             if (kv.containsKey("grid")) p.grid = parseGrid(kv.get("grid"));
             p.jamMul = clampMul(dbl(kv, "jamMul", p.jamMul)); p.wearMul = clampMul(dbl(kv, "wearMul", p.wearMul));

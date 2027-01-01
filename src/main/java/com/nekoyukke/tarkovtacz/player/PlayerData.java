@@ -172,7 +172,7 @@ public final class PlayerData {
         if (prev == null) return false; // cannot happen: slotOf matched
         if (!excess.isEmpty()) {
             player.setItemInHand(hand, excess);
-            if (!prev.isEmpty() && !player.getInventory().add(prev)) player.drop(prev, false);
+            if (!prev.isEmpty()) TarkovTacz.giveOrDrop(player, prev);
         } else {
             player.setItemInHand(hand, prev);
         }

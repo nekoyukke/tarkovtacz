@@ -10,7 +10,7 @@ import net.minecraftforge.network.*;
 import net.minecraftforge.network.simple.SimpleChannel;
 
 public final class Net {
-    private static final String VERSION = "8";
+    private static final String VERSION = "9";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
         new ResourceLocation(TarkovTacz.MODID, "main"), () -> VERSION, VERSION::equals, VERSION::equals);
     private Net() {}
@@ -61,14 +61,16 @@ public final class Net {
     }
     /** Common packet gate: alive, not spectating, and (for hand actions) no screen open. */
     static boolean validSender(ServerPlayer p, boolean requireNoScreen) {
-        if (p == null || !p.isAlive() || p.isSpectator()) return false;
+        if (p == null || !p.isAlive() || p.isSpectator() || p.isSleeping()) return false;
         return !requireNoScreen || p.containerMenu == p.inventoryMenu;
     }
     // Click-packet rate limit (grid/chest sanitize+repack per click):
     // at most one click per 2 ticks per player.
     private static final java.util.Map<java.util.UUID, Long> LAST_CLICK = new java.util.concurrent.ConcurrentHashMap<>();
     static boolean clickAllowed(ServerPlayer p) {
-        long now = p.level().getGameTime();
+        // Monotonic clock: dimension gameTime can go backwards on
+        // dimension change and block clicks for a long stretch.
+        long now = System.nanoTime() / 50_000_000L; // ~ticks
         Long last = LAST_CLICK.get(p.getUUID());
         if (last != null && now - last < 2) return false;
         LAST_CLICK.put(p.getUUID(), now);
@@ -158,7 +160,7 @@ public final class Net {
         static void handle(OpenLoadout m, java.util.function.Supplier<NetworkEvent.Context> ctx) {
             ctx.get().enqueueWork(() -> {
                 ServerPlayer p = ctx.get().getSender();
-                if (validSender(p, true)) com.nekoyukke.tarkovtacz.Events.openLoadout(p);
+                if (validSender(p, true) && clickAllowed(p)) com.nekoyukke.tarkovtacz.Events.openLoadout(p);
             });
             ctx.get().setPacketHandled(true);
         }
@@ -190,7 +192,7 @@ public final class Net {
             ctx.get().enqueueWork(() -> {
                 ServerPlayer p = ctx.get().getSender();
                 if (m.action() < 0 || m.action() > 3) return; // out-of-range must not become a valid action
-                if (validSender(p, true)) com.nekoyukke.tarkovtacz.Events.handleEquipAction(p, m.action());
+                if (validSender(p, true) && clickAllowed(p)) com.nekoyukke.tarkovtacz.Events.handleEquipAction(p, m.action());
             });
             ctx.get().setPacketHandled(true);
         }
@@ -212,6 +214,24 @@ public final class Net {
     public static volatile boolean clientWeaponSlots = false;
     public static volatile net.minecraft.world.item.ItemStack clientPockets =
         net.minecraft.world.item.ItemStack.EMPTY;
+    // Server config values the client predicts with (weapon-slot rules,
+    // reload-key detection, HUD). Synced in StatusSync so a client whose
+    // local config differs still predicts with the server's rules.
+    public static volatile boolean clientConfigSynced = false;
+    public static volatile java.util.List<String> clientPrimaryTypes = null;
+    public static volatile java.util.List<String> clientSidearmTypes = null;
+    public static volatile boolean clientQuickAllowGuns = false;
+    public static volatile String clientMagScope = null;
+    public static volatile boolean clientEnableMagazines = true;
+    public static volatile boolean clientEnableJam = true;
+    public static volatile boolean clientEnableAmmoTypes = true;
+    public static volatile boolean clientEnableEquip = true;
+    public static volatile boolean clientEnableGrid = true;
+    public static volatile boolean clientEnableChestGrid = true;
+    public static boolean useSyncedConfig() {
+        return clientConfigSynced
+            && net.minecraftforge.fml.loading.FMLEnvironment.dist.isClient();
+    }
     public record StatusSync(float weightKg, float[] hp, int bleedMask, int fractureMask, int heavyBleedMask,
                              boolean inPain, int painkillerTicks,
                              float softKg, float hardKg, float medkitHeal, int medkitMaxCharges,
@@ -219,7 +239,9 @@ public final class Net {
                              boolean rigChanged, net.minecraft.world.item.ItemStack rig,
                              boolean backpackChanged, net.minecraft.world.item.ItemStack backpack,
                              boolean inventoryOverhaul, boolean weaponSlots,
-                             boolean pocketsChanged, net.minecraft.world.item.ItemStack pockets) {
+                             boolean pocketsChanged, net.minecraft.world.item.ItemStack pockets,
+                             String primaryTypes, String sidearmTypes, boolean quickAllowGuns,
+                             String magScope, int featureFlags) {
         void encode(FriendlyByteBuf b) {
             b.writeFloat(weightKg);
             for (int i = 0; i < 7; i++) b.writeFloat(hp != null && i < hp.length ? hp[i] : 0);
@@ -234,6 +256,11 @@ public final class Net {
             b.writeBoolean(inventoryOverhaul); b.writeBoolean(weaponSlots);
             b.writeBoolean(pocketsChanged);
             b.writeItem(pockets == null ? net.minecraft.world.item.ItemStack.EMPTY : pockets);
+            b.writeUtf(primaryTypes == null ? "" : primaryTypes, 4096);
+            b.writeUtf(sidearmTypes == null ? "" : sidearmTypes, 4096);
+            b.writeBoolean(quickAllowGuns);
+            b.writeUtf(magScope == null ? "all" : magScope, 64);
+            b.writeVarInt(featureFlags);
         }
         static StatusSync decode(FriendlyByteBuf b) {
             float w = b.readFloat(); float[] hp = new float[7];
@@ -249,8 +276,13 @@ public final class Net {
             boolean overhaul = b.readBoolean(), weaponSlots = b.readBoolean();
             boolean pocketsChanged = b.readBoolean();
             var pockets = b.readItem();
+            String primary = b.readUtf(4096), sidearm = b.readUtf(4096);
+            boolean quickAllow = b.readBoolean();
+            String scope = b.readUtf(64);
+            int flags = b.readVarInt();
             return new StatusSync(w, hp, bleed, fracture, heavy, inPain, pain, soft, hard, heal, charges, duration,
-                rigChanged, rig, backpackChanged, backpack, overhaul, weaponSlots, pocketsChanged, pockets);
+                rigChanged, rig, backpackChanged, backpack, overhaul, weaponSlots, pocketsChanged, pockets,
+                primary, sidearm, quickAllow, scope, flags);
         }
         static void handle(StatusSync m, java.util.function.Supplier<NetworkEvent.Context> ctx) {
             ctx.get().enqueueWork(() -> {
@@ -267,6 +299,19 @@ public final class Net {
                     clientInventoryOverhaul = m.inventoryOverhaul();
                     clientWeaponSlots = m.weaponSlots();
                     if (m.pocketsChanged()) clientPockets = m.pockets();
+                    clientPrimaryTypes = m.primaryTypes() == null || m.primaryTypes().isEmpty()
+                        ? java.util.List.of() : java.util.List.of(m.primaryTypes().split(","));
+                    clientSidearmTypes = m.sidearmTypes() == null || m.sidearmTypes().isEmpty()
+                        ? java.util.List.of() : java.util.List.of(m.sidearmTypes().split(","));
+                    clientQuickAllowGuns = m.quickAllowGuns();
+                    clientMagScope = m.magScope();
+                    clientEnableMagazines = (m.featureFlags() & 1) != 0;
+                    clientEnableJam = (m.featureFlags() & 2) != 0;
+                    clientEnableAmmoTypes = (m.featureFlags() & 4) != 0;
+                    clientEnableEquip = (m.featureFlags() & 8) != 0;
+                    clientEnableGrid = (m.featureFlags() & 16) != 0;
+                    clientEnableChestGrid = (m.featureFlags() & 32) != 0;
+                    clientConfigSynced = true;
                 }
             });
             ctx.get().setPacketHandled(true);

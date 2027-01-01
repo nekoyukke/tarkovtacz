@@ -372,13 +372,19 @@ public static void setOverrides(List<? extends String> lines) {
 
         Map<String, Double> ov = overrides;
         if (!ov.isEmpty()) {
-            if (gun != null) {
-                Double g = ov.get("gun:" + String.valueOf(gun.getGunId(stack)).toLowerCase(Locale.ROOT));
-                if (g != null) return g;
-            }
-            if (itemId != null) {
-                Double v = ov.get(itemId.toString().toLowerCase(Locale.ROOT));
-                if (v != null) return v;
+            Double v = null;
+            if (gun != null) v = ov.get("gun:" + String.valueOf(gun.getGunId(stack)).toLowerCase(Locale.ROOT));
+            if (v == null && itemId != null) v = ov.get(itemId.toString().toLowerCase(Locale.ROOT));
+            if (v != null) {
+                // Override replaces the shell/base weight, not the
+                // contents: a container override used to make everything
+                // inside weightless, a gun override its loaded rounds.
+                if (stack.getItem() instanceof ContainerItem)
+                    return v + contentsWeight(stack, depth, nodes);
+                if (gun != null) return v + loadedRoundsWeight(stack, gun);
+                if (item instanceof MagazineItem)
+                    return v + queueSize(stack) * roundWeightKg(GunState.magAmmoId(stack));
+                return v;
             }
         }
 
@@ -413,6 +419,18 @@ public static void setOverrides(List<? extends String> lines) {
         return self + contentsWeight(stack, depth, nodes);
     }
 
+    private static double loadedRoundsWeight(ItemStack stack, IGun gun) {
+        int queued = queueSize(stack);
+        int loaded = queued > 0 ? queued
+            : GunState.clampTotal(Math.max(0, gun.getCurrentAmmoCount(stack))
+                + (gun.hasBulletInBarrel(stack) ? 1 : 0));
+        if (loaded <= 0) return 0;
+        String ammoId = TimelessAPI.getCommonGunIndex(gun.getGunId(stack))
+            .map(i -> i.getGunData().getAmmoId() == null ? null : i.getGunData().getAmmoId().toString())
+            .orElse(null);
+        if (ammoId == null) ammoId = GunState.magAmmoId(stack);
+        return loaded * roundWeightKg(ammoId);
+    }
     private static double gunWeight(ItemStack stack, IGun gun) {
         String type = TimelessAPI.getCommonGunIndex(gun.getGunId(stack))
             .map(i -> i.getType()).orElse("");
@@ -422,24 +440,13 @@ public static void setOverrides(List<? extends String> lines) {
             ItemStack att = gun.getAttachment(stack, t);
             if (att != null && !att.isEmpty()) w += attachmentWeightKg(t);
         }
-        int queued = queueSize(stack);
-        int loaded = queued > 0 ? queued
-            : GunState.clampTotal(Math.max(0, gun.getCurrentAmmoCount(stack))
-                + (gun.hasBulletInBarrel(stack) ? 1 : 0));
-        if (loaded > 0) {
-            String ammoId = TimelessAPI.getCommonGunIndex(gun.getGunId(stack))
-                .map(i -> i.getGunData().getAmmoId() == null ? null : i.getGunData().getAmmoId().toString())
-                .orElse(null);
-            if (ammoId == null) ammoId = GunState.magAmmoId(stack);
-            w += loaded * roundWeightKg(ammoId);
-        }
-        return w;
+        return w + loadedRoundsWeight(stack, gun);
     }
 
     /** Loaded-round queue length without decoding every round. */
     private static int queueSize(ItemStack stack) {
-        return Math.min(GunState.MAX_QUEUE,
-            GunState.peek(stack).getList("queue", Tag.TAG_STRING).size());
+        // Overflow rounds are real rounds and weigh the same.
+        return Math.min(10_000, GunState.queueSize(stack));
     }
 
     private static double contentsWeight(ItemStack container, int depth, int[] nodes) {
@@ -447,7 +454,17 @@ public static void setOverrides(List<? extends String> lines) {
         double total = 0;
         List<ItemStack> contents = new ArrayList<>();
         if (container.getItem() instanceof ContainerItem) {
-            for (GridStore.Placement p : GridStore.load(container)) contents.add(p.stack);
+            for (GridStore.Placement p : GridStore.load(container)) {
+                if (!p.isRaw()) { contents.add(p.stack); continue; }
+                // Unknown-item placement: estimate from raw id + count so
+                // it is not weightless.
+                var stackTag = p.raw.getCompound("stack");
+                String id = stackTag.getString("id");
+                int count = p.raw.contains("count", Tag.TAG_INT)
+                    ? Math.max(0, p.raw.getInt("count"))
+                    : Math.max(0, stackTag.getByte("Count"));
+                total += heuristicWeightKg(id, false, false, 64) * count;
+            }
         } else {
             CompoundTag tag = container.getTag();
             if (tag == null) return 0;

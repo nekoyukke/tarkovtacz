@@ -1341,4 +1341,83 @@ class LogicTest {
         assertEquals(1, GridStore.insert(dummy, 4, 2,
             oneByOne.apply(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.STONE, 1))));
     }
+
+    @Test void weaponSlotTypeTrimAndBlank() {
+        var primary = List.of("rifle");
+        var sidearm = List.of("pistol");
+        assertTrue(Loadout.fitsWeaponSlot(Loadout.SIDEARM, " pistol ", primary, sidearm));
+        assertTrue(Loadout.fitsWeaponSlot(Loadout.PRIMARY_1, "  ", primary, sidearm)); // blank = unknown
+        assertFalse(Loadout.fitsWeaponSlot(Loadout.SIDEARM, "  ", primary, sidearm));
+    }
+    @Test void reloadTicksClamped() {
+        assertEquals(40, Events.reloadTicks(Double.NaN, 1));
+        assertEquals(12000, Events.reloadTicks(1e9, 100));
+        assertEquals(10, Events.reloadTicks(0.01, 1));
+        assertEquals(40, Events.reloadTicks(2.0, 1));
+    }
+    @Test void namedAmmoTypeWinsOverStaleStoredType() {
+        // eft:556x45_m855 with stale ammoTypeId=m995 must resolve as m855,
+        // never upgrade via pack/unload.
+        var def = AmmoTypes.resolve("eft:556x45_m855", "m995", AmmoType.AP);
+        assertEquals("m855", def.id());
+    }
+    @Test void familyFitsLegacyGenericEmptyAndUnknownCaliber() {
+        assertTrue(FamilyTable.fits("generic_556x45", null, true, "stanag", "tacz:556x45"));
+        assertNull(FamilyTable.familyCaliber("generic_unknown"));
+        assertEquals("556x45", FamilyTable.familyCaliber("generic_556x45"));
+    }
+
+    @Test void nameKeywordLongestMatchWins() {
+        ItemSizeConfig.replaceFromJson("{\"nameKeywords\":{\"gun\":[1,1],\"shotgun\":[5,2],\"pack\":[1,1],\"backpack\":[3,3]}}");
+        assertArrayEquals(new int[]{5,2}, ItemSizeConfig.nameKeyword("cool_shotgun"));
+        assertArrayEquals(new int[]{3,3}, ItemSizeConfig.nameKeyword("big_backpack"));
+        ItemSizeConfig.replaceFromJson(ItemSizeConfig.defaultJson());
+    }
+    @Test void chestFingerprintIsStrongHash() {
+        var a = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.STONE, 64);
+        var b = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.STONE, 63);
+        String fa = ChestGridMenu.fingerprintOf(a);
+        assertEquals(64, fa.length()); // SHA-256 hex
+        assertNotEquals(fa, ChestGridMenu.fingerprintOf(b));
+        assertEquals(fa, ChestGridMenu.fingerprintOf(a.copy()));
+    }
+    @Test void bleedDrainZeroRates() {
+        BodyHealth body = new BodyHealth();
+        body.applyDamage(BodyHealth.Part.ARM_L, 10, 1.0);
+        // force a bleed via repeated rolls is random; drain math on a
+        // non-bleeding body and zero rates must both be 0
+        assertEquals(0f, body.bleedDrain(0.45f, 0.77f), 1e-6);
+        assertEquals(0f, body.bleedDrain(0f, 0f), 1e-6);
+    }
+    @Test void medkitPoolSurvivesConfigCapLowering() {
+        var stack = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.STONE);
+        int old = com.nekoyukke.tarkovtacz.item.MedicalItems.medkitMaxCharges;
+        try {
+            com.nekoyukke.tarkovtacz.item.MedicalItems.medkitMaxCharges = 100;
+            com.nekoyukke.tarkovtacz.item.MedicalItems.MedkitItem.setPool(stack, 80);
+            com.nekoyukke.tarkovtacz.item.MedicalItems.medkitMaxCharges = 10;
+            assertEquals(80, com.nekoyukke.tarkovtacz.item.MedicalItems.MedkitItem.pool(stack));
+        } finally {
+            com.nekoyukke.tarkovtacz.item.MedicalItems.medkitMaxCharges = old;
+        }
+    }
+    @Test void gridStoreAggregatesBeyondScanCap() {
+        var container = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.PAPER);
+        var list = new net.minecraft.nbt.ListTag();
+        int total = GridStore.MAX_SCAN + 8;
+        for (int i = 0; i < total; i++) {
+            var c = new net.minecraft.nbt.CompoundTag();
+            c.putInt("x", 0); c.putInt("y", 0); c.putBoolean("rot", false);
+            var st = new net.minecraft.nbt.CompoundTag();
+            st.putString("id", "unknownmod:thing"); st.putByte("Count", (byte) 1);
+            c.put("stack", st);
+            list.add(c);
+        }
+        container.getOrCreateTag().put("tarkovtacz_grid", list);
+        var placements = GridStore.load(container);
+        assertEquals(GridStore.MAX_SCAN + 1, placements.size()); // + aggregated blob
+        GridStore.save(container, placements);
+        assertEquals(total, container.getTag().getList("tarkovtacz_grid",
+            net.minecraft.nbt.Tag.TAG_COMPOUND).size()); // nothing dropped
+    }
 }

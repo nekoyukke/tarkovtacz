@@ -123,7 +123,8 @@ public final class FamilyTable {
         String gunCal = AmmoTypes.canonicalCaliber(gunAmmoId);
         if (!magFamily.equals(gunFamily)) {
             boolean legacyGeneric = magFamily.startsWith("generic_")
-                && magAmmoId != null && AmmoTypes.canonicalCaliber(magAmmoId).equals(gunCal)
+                && ((magAmmoId != null && AmmoTypes.canonicalCaliber(magAmmoId).equals(gunCal))
+                    || (magEmpty && gunCal.equals(familyCaliber(magFamily))))
                 && (gunFamily.startsWith("generic_") || familyCaliber(gunFamily) == null
                     || familyCaliber(gunFamily).equals(gunCal));
             if (!legacyGeneric) return false;
@@ -133,7 +134,10 @@ public final class FamilyTable {
     /** Caliber a dedicated family is built for, or null if multi/unknown. */
     public static String familyCaliber(String family) {
         if (family == null) return null;
-        if (family.startsWith("generic_")) return family.substring("generic_".length());
+        if (family.startsWith("generic_")) {
+            String cal = family.substring("generic_".length());
+            return cal.equals("unknown") || cal.isEmpty() ? null : cal;
+        }
         return switch (family) {
             case "ak762" -> "762x39"; case "ak545" -> "545x39"; case "ak556", "stanag", "g36", "aug", "famas", "tavor" -> "556x45";
             case "sr25", "scarh", "fal", "g3", "vpo101" -> "762x51";
