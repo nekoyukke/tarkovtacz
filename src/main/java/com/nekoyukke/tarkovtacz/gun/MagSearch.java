@@ -90,9 +90,6 @@ public final class MagSearch {
                             UUID containerUuid, int placementIndex,
                             ItemStack snapshot, int rounds, int priority, int order) {
         public Candidate { snapshot = snapshot.copy(); }
-        public boolean inContainer() {
-            return kind == LocationKind.CARRIED_CONTAINER || kind == LocationKind.EQUIPPED_CONTAINER;
-        }
     }
 
     public enum ReturnResult { INVENTORY, POCKETS, EQUIPPED_RIG, EQUIPPED_BACKPACK, CARRIED_CONTAINER, OFFHAND, OVERFLOW, DROPPED }
@@ -374,69 +371,89 @@ public final class MagSearch {
      */
     public static ReturnResult returnMagazine(ServerPlayer player, ItemStack mag, Scope scope) {
         if (mag == null || mag.isEmpty()) return ReturnResult.INVENTORY;
-        // 1. Inventory (respecting weapon/quick slot rules: the old
-        // magazine must not land in a weapon slot via vanilla add).
-        com.nekoyukke.tarkovtacz.player.Loadout.addToInventory(player, mag);
-        if (mag.isEmpty()) { player.getInventory().setChanged(); return ReturnResult.INVENTORY; }
-        // 2. Pockets (only while the overhaul is on: with it off pockets
-        // are evacuated and must not act as invisible storage).
-        if (com.nekoyukke.tarkovtacz.player.Loadout.overhaulEnabled()) {
-            com.nekoyukke.tarkovtacz.player.Loadout.sanitizePockets(player,
-                stack -> com.nekoyukke.tarkovtacz.Events.giveOrOverflow(player, stack));
-            int[] dims = com.nekoyukke.tarkovtacz.player.Loadout.pocketDims();
-            ItemStack pockets = com.nekoyukke.tarkovtacz.player.Loadout.pocketsStack(player);
-            int leftover = GridStore.insert(pockets, dims[0], dims[1], mag);
-            if (leftover < mag.getCount()) {
-                com.nekoyukke.tarkovtacz.player.Loadout.setPocketsStack(player, pockets);
-                if (leftover == 0) return ReturnResult.POCKETS;
-                mag.setCount(leftover);
-            }
-        }
-        // 3. Worn rig/backpack.
-        if (scope.includesEquipped()) {
-            for (PlayerData.EquipSlot slot : PlayerData.EquipSlot.values()) {
-                ItemStack container = PlayerData.get(player, slot);
-                if (PlayerData.slotOf(container) != slot) continue;
-                ContainerItem ci = (ContainerItem) container.getItem();
-                // Persist sanitize ejections even if the insert then
-                // fails, or they duplicate on the next return/search.
-                if (sanitizeContainer(player, container)
-                        && !PlayerData.set(player, slot, container)) continue;
-                int leftover = GridStore.insert(container, ci.cols(), ci.rows(), mag);
-                if (leftover >= mag.getCount()) continue; // nothing inserted: discard copy
-                if (!PlayerData.set(player, slot, container)) continue; // cannot persist: try next
-                if (leftover == 0) return slot == PlayerData.EquipSlot.RIG
-                    ? ReturnResult.EQUIPPED_RIG : ReturnResult.EQUIPPED_BACKPACK;
-                mag.setCount(leftover);
-            }
-        }
-        // 4. Carried rig/backpack (rigs before backpacks).
-        if (scope.includesCarried()) {
-            for (PlayerData.EquipSlot kind : PlayerData.EquipSlot.values()) {
-                List<ItemStack> all = new ArrayList<>(player.getInventory().items);
-                all.add(player.getOffhandItem());
-                for (ItemStack container : all) {
-                    if (PlayerData.slotOf(container) != kind) continue;
-                    ContainerItem ci = (ContainerItem) container.getItem();
-                    sanitizeContainer(player, container);
-                    int leftover = GridStore.insert(container, ci.cols(), ci.rows(), mag);
-                    if (leftover >= mag.getCount()) continue;
-                    player.getInventory().setChanged();
-                    if (leftover == 0) return ReturnResult.CARRIED_CONTAINER;
-                    mag.setCount(leftover);
+        // Destination order is the shared constant (returnOrder), not a
+        // hand-copied sequence.
+        for (ReturnDest dest : returnOrder()) {
+            switch (dest) {
+                case INVENTORY -> {
+                    // Respecting weapon/quick slot rules: the old magazine
+                    // must not land in a weapon slot via vanilla add.
+                    com.nekoyukke.tarkovtacz.player.Loadout.addToInventory(player, mag);
+                    if (mag.isEmpty()) {
+                        player.getInventory().setChanged();
+                        return ReturnResult.INVENTORY;
+                    }
+                }
+                case POCKETS -> {
+                    // Only while the overhaul is on: with it off pockets
+                    // are evacuated and must not act as invisible storage.
+                    if (com.nekoyukke.tarkovtacz.player.Loadout.overhaulEnabled()) {
+                        com.nekoyukke.tarkovtacz.player.Loadout.sanitizePockets(player,
+                            stack -> com.nekoyukke.tarkovtacz.Events.giveOrOverflow(player, stack));
+                        int[] dims = com.nekoyukke.tarkovtacz.player.Loadout.pocketDims();
+                        ItemStack pockets = com.nekoyukke.tarkovtacz.player.Loadout.pocketsStack(player);
+                        int leftover = GridStore.insert(pockets, dims[0], dims[1], mag);
+                        if (leftover < mag.getCount()) {
+                            com.nekoyukke.tarkovtacz.player.Loadout.setPocketsStack(player, pockets);
+                            if (leftover == 0) return ReturnResult.POCKETS;
+                            mag.setCount(leftover);
+                        }
+                    }
+                }
+                case EQUIPPED -> {
+                    if (scope.includesEquipped()) {
+                        for (PlayerData.EquipSlot slot : PlayerData.EquipSlot.values()) {
+                            ItemStack container = PlayerData.get(player, slot);
+                            if (PlayerData.slotOf(container) != slot) continue;
+                            ContainerItem ci = (ContainerItem) container.getItem();
+                            // Persist sanitize ejections even if the insert
+                            // then fails, or they duplicate on the next
+                            // return/search.
+                            if (sanitizeContainer(player, container)
+                                    && !PlayerData.set(player, slot, container)) continue;
+                            int leftover = GridStore.insert(container, ci.cols(), ci.rows(), mag);
+                            if (leftover >= mag.getCount()) continue; // nothing inserted: discard copy
+                            if (!PlayerData.set(player, slot, container)) continue; // cannot persist: try next
+                            if (leftover == 0) return slot == PlayerData.EquipSlot.RIG
+                                ? ReturnResult.EQUIPPED_RIG : ReturnResult.EQUIPPED_BACKPACK;
+                            mag.setCount(leftover);
+                        }
+                    }
+                }
+                case CARRIED -> {
+                    if (scope.includesCarried()) {
+                        for (PlayerData.EquipSlot kind : PlayerData.EquipSlot.values()) {
+                            List<ItemStack> all = new ArrayList<>(player.getInventory().items);
+                            all.add(player.getOffhandItem());
+                            for (ItemStack container : all) {
+                                if (PlayerData.slotOf(container) != kind) continue;
+                                ContainerItem ci = (ContainerItem) container.getItem();
+                                sanitizeContainer(player, container);
+                                int leftover = GridStore.insert(container, ci.cols(), ci.rows(), mag);
+                                if (leftover >= mag.getCount()) continue;
+                                player.getInventory().setChanged();
+                                if (leftover == 0) return ReturnResult.CARRIED_CONTAINER;
+                                mag.setCount(leftover);
+                            }
+                        }
+                    }
+                }
+                case OFFHAND -> {
+                    if (player.getOffhandItem().isEmpty()) {
+                        player.setItemSlot(EquipmentSlot.OFFHAND, mag.copy());
+                        mag.setCount(0);
+                        player.getInventory().setChanged();
+                        return ReturnResult.OFFHAND;
+                    }
+                }
+                case OVERFLOW -> {
+                    // Stash -> mail -> drop (fast-reload intentional drops
+                    // never come through here).
+                    com.nekoyukke.tarkovtacz.Events.returnOverflow(player, mag);
+                    return ReturnResult.OVERFLOW;
                 }
             }
         }
-        // 5. Offhand.
-        if (player.getOffhandItem().isEmpty()) {
-            player.setItemSlot(EquipmentSlot.OFFHAND, mag.copy());
-            mag.setCount(0);
-            player.getInventory().setChanged();
-            return ReturnResult.OFFHAND;
-        }
-        // 6. Stash -> mail -> drop (fast-reload intentional drops never
-        // come through here).
-        com.nekoyukke.tarkovtacz.Events.returnOverflow(player, mag);
         return ReturnResult.OVERFLOW;
     }
 

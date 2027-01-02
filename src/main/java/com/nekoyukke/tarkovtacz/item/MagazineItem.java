@@ -14,12 +14,6 @@ import java.util.List;
 
 public class MagazineItem extends Item {
     public MagazineItem() { super(new Item.Properties().stacksTo(1)); }
-    // Forge patches Item.initializeClient in; no @Override so this also
-    // compiles against plain official mappings in the manual pipeline.
-    public void initializeClient(java.util.function.Consumer<net.minecraftforge.client.extensions.common.IClientItemExtensions> consumer) {
-        net.minecraftforge.fml.DistExecutor.unsafeRunWhenOn(net.minecraftforge.api.distmarker.Dist.CLIENT,
-            () -> () -> com.nekoyukke.tarkovtacz.client.MagazineClientExtensions.register(consumer));
-    }
 
     /** Real magazine name by family x capacity, from
      *  config/tarkovtacz/magazine_names.json (e.g. 6L31, MAG5-60).

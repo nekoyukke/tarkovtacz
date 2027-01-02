@@ -20,7 +20,7 @@ import java.util.*;
  * character (weapon/quick slots, armor, offhand, rig/backpack equip
  * slots), centre storage panel with gear/stash/mail tabs (worn rig +
  * backpack grids, stash grid, mail inbox), and pockets + secure
- * pouch + 2x2 crafting. There is no overflow section: the vanilla
+ * pouch + 3x3 crafting. There is no overflow section: the vanilla
  * main inventory is internal staging that sorting empties into
  * grids/hotbar/stash/mail. The active tab is synced to the server
  * (Net.LoadoutTab) and clicks on hidden panels are rejected here.
@@ -100,7 +100,7 @@ public class LoadoutMenu extends AbstractContainerMenu {
     private final int[] equipHashes = new int[2];
     private int mailHash = Integer.MIN_VALUE;
     private int mailTotal;
-    private final CraftingContainer craftSlots = new TransientCraftingContainer(this, 2, 2);
+    private final CraftingContainer craftSlots = new TransientCraftingContainer(this, 3, 3);
     private final ResultContainer resultSlots = new ResultContainer();
     private int dummySlotStart;
 
@@ -190,7 +190,7 @@ public class LoadoutMenu extends AbstractContainerMenu {
         centerW = Math.max(gearCols, Math.max(sectionCols[SECTION_STASH],
             mailEnabled ? MAIL_COLS : 0)) * CELL;
         rightX = centerW > 0 ? centerX + centerW + 14 : centerX;
-        rightW = Math.max(4, Math.max(sectionCols[SECTION_POCKETS],
+        rightW = Math.max(5, Math.max(sectionCols[SECTION_POCKETS],
             sectionCols[SECTION_POUCH])) * CELL;
         int gearH = 0;
         sectionX[SECTION_RIG] = centerX;
@@ -217,7 +217,7 @@ public class LoadoutMenu extends AbstractContainerMenu {
         imageWidth = rightX + rightW + 8;
         imageHeight = Math.max(armorY + CELL,
             Math.max(panelY + Math.max(gearH, Math.max(stashH, mailH)),
-                craftY + 2 * CELL)) + 8;
+                craftY + 3 * CELL)) + 8;
         equipX[0] = armorX + 7 * CELL;
         equipX[1] = armorX + 8 * CELL;
 
@@ -237,10 +237,11 @@ public class LoadoutMenu extends AbstractContainerMenu {
         addSlot(new Slot(inv, 40, armorX + 5 * CELL, armorY) {
             @Override public boolean mayPlace(ItemStack s) { return Loadout.fitsOffhand(s); }
         });
-        // crafting 2x2 + result
-        for (int r = 0; r < 2; r++) for (int c = 0; c < 2; c++)
-            addSlot(new Slot(craftSlots, c + r * 2, craftX + c * CELL, craftY + r * CELL));
-        addSlot(new ResultSlot(player, craftSlots, resultSlots, 0, craftX + 3 * CELL, craftY + 9));
+        // crafting 3x3 (workbench grade) + result; the right column is
+        // at least 5 cells wide so grid + result fit side by side
+        for (int r = 0; r < 3; r++) for (int c = 0; c < 3; c++)
+            addSlot(new Slot(craftSlots, c + r * 3, craftX + c * CELL, craftY + r * CELL));
+        addSlot(new ResultSlot(player, craftSlots, resultSlots, 0, craftX + 4 * CELL, craftY + CELL));
         // No overflow slots: main inventory 9-35 is internal staging
         // only and is never shown. Display-only dummies (section sync
         // and mail offscreen -- the mail panel is tab-rendered by the
@@ -668,14 +669,41 @@ public class LoadoutMenu extends AbstractContainerMenu {
             shiftOutContainer(fromSection, moving, excludeInvSlot, mailFallback);
             return;
         }
-        for (int section : new int[]{SECTION_POCKETS, SECTION_RIG, SECTION_BACKPACK,
-                SECTION_POUCH, SECTION_STASH}) {
-            if (section == fromSection || moving.isEmpty()) continue;
-            if (!Nesting.canPlaceInGrid(sectionKind(section), moving, Nesting.siccEnabled())) continue;
-            insertIntoSection(section, moving);
+        // Destination order is the shared constant (Loadout.
+        // shiftDestinationOrder), not a hand-copied sequence: changing
+        // the order there changes shift-click, and the unit test that
+        // pins the order pins this behaviour too.
+        for (Loadout.ShiftDest dest : Loadout.shiftDestinationOrder()) {
+            if (moving.isEmpty()) return;
+            switch (dest) {
+                case POCKETS, RIG, BACKPACK, POUCH, STASH -> {
+                    int section = switch (dest) {
+                        case POCKETS -> SECTION_POCKETS;
+                        case RIG -> SECTION_RIG;
+                        case BACKPACK -> SECTION_BACKPACK;
+                        case POUCH -> SECTION_POUCH;
+                        default -> SECTION_STASH;
+                    };
+                    if (section != fromSection
+                            && Nesting.canPlaceInGrid(sectionKind(section), moving,
+                                Nesting.siccEnabled()))
+                        insertIntoSection(section, moving);
+                }
+                case HOTBAR -> shiftToHotbar(moving, excludeInvSlot);
+                case MAIL -> {
+                    if (mailFallback)
+                        // Last resort: mail (stash was already tried as a
+                        // section; skip it again when shifting out of the
+                        // stash itself).
+                        com.nekoyukke.tarkovtacz.Events.fileToStashMail(player, moving,
+                            fromSection == SECTION_STASH);
+                }
+            }
         }
-        if (moving.isEmpty()) return;
-        // weapon slot for a gun, quick slot for the rest
+    }
+    /** Weapon slot for a gun, quick slot for the rest; never the source
+     *  slot (merging into itself was the v1.6.0 self-merge loss). */
+    private void shiftToHotbar(ItemStack moving, int excludeInvSlot) {
         if (Loadout.weaponSlotsEnabled() && Loadout.isGun(moving)) {
             for (int slot : new int[]{Loadout.PRIMARY_1, Loadout.PRIMARY_2, Loadout.SIDEARM}) {
                 if (slot != excludeInvSlot && player.getInventory().getItem(slot).isEmpty()
@@ -701,13 +729,7 @@ public class LoadoutMenu extends AbstractContainerMenu {
                     cur.grow(add); moving.shrink(add);
                 }
             }
-            if (moving.isEmpty()) { player.getInventory().setChanged(); return; }
-        }
-        if (!moving.isEmpty() && mailFallback) {
-            // Last resort: mail (stash was already tried as a section;
-            // skip it again when shifting out of the stash itself).
-            com.nekoyukke.tarkovtacz.Events.fileToStashMail(player, moving,
-                fromSection == SECTION_STASH);
+            if (moving.isEmpty()) player.getInventory().setChanged();
         }
     }
     private void shiftOutContainer(int fromSection, ItemStack moving, int excludeInvSlot,

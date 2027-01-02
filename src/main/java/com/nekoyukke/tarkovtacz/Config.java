@@ -8,7 +8,7 @@ public final class Config {
     public static final ForgeConfigSpec.BooleanValue ENABLE_GRID, ENABLE_AMMO_TYPES, ENABLE_JAM, ENABLE_MAGAZINES, APPLY_TO_MOBS, STARTER_MAGAZINE;
     public static final ForgeConfigSpec.BooleanValue SECURE_POUCH_KEEP, DROP_OLD_MAG_IF_FULL, DISABLE_EXTENDED_MAG_ATTACHMENT, MAG_FALLBACK_LOOSE;
     public static final ForgeConfigSpec.DoubleValue JAM_BASE, JAM_CONDITION_FACTOR, JAM_HEAT_FACTOR, CONDITION_WEAR, HEAT_PER_SHOT;
-    public static final ForgeConfigSpec.DoubleValue DMG_AP, DMG_HP, DMG_TRACER, DMG_SUBSONIC, DMG_CAP;
+    public static final ForgeConfigSpec.DoubleValue DMG_CAP;
     public static final ForgeConfigSpec.DoubleValue AMMO_DAMAGE_MUL, PEN_CURVE_STEEPNESS, ARMOR_RATING_PER_POINT, MIN_PEN_FACTOR, VELOCITY_FALLOFF;
     public static final ForgeConfigSpec.IntValue PACK_TICKS_PER_ROUND, DROPPED_MAG_PICKUP_DELAY;
     public static final ForgeConfigSpec.DoubleValue FAST_RELOAD_FACTOR, DROPPED_MAG_CONDITION_DAMAGE;
@@ -43,7 +43,6 @@ public final class Config {
     public static final ForgeConfigSpec CLIENT_SPEC;
     public static final ForgeConfigSpec.BooleanValue DISABLE_ARCANA_AMMO_SWITCH_UI;
     public static final ForgeConfigSpec.BooleanValue HIDE_TACZ_GUN_HUD;
-    public static final ForgeConfigSpec.BooleanValue RENDER_MAGAZINE_3D;
 
     static {
         ForgeConfigSpec.Builder cb = new ForgeConfigSpec.Builder();
@@ -64,17 +63,6 @@ public final class Config {
             "TaCZ overlays and stay visible. Set to false to bring TaCZ's HUD back.",
             "(TaCZ also has its own client option render.GunHUDEnable; this toggle does not modify it.)")
             .define("hideTaczGunHud", true);
-        cb.pop();
-        cb.push("rendering");
-        RENDER_MAGAZINE_3D = cb.comment(
-            "Magazine items use the flat 2D pixel-art texture by default.",
-            "Set to true to opt in to the experimental 3D curved box magazine renderer",
-            "(shape follows family/capacity, loaded magazines show a cartridge in the",
-            "feed lips and a witness strip quantized to the magazine-check buckets).",
-            "Note: the old renderMagazine3d key (default true in v1.5.1-v1.5.2) is",
-            "ignored; this renamed key defaults to false so existing installs return",
-            "to the 2D texture.")
-            .define("renderMagazine3dOptIn", false);
         cb.pop();
         CLIENT_SPEC = cb.build();
     }
@@ -99,12 +87,7 @@ public final class Config {
         CONDITION_WEAR = b.defineInRange("conditionWearPerShot", 0.02, 0, 10);
         HEAT_PER_SHOT = b.defineInRange("heatPerShot", 1.5, 0, 100);
         b.pop(); b.push("ammoDamage");
-        DMG_AP = b.defineInRange("apMultiplier", 0.9, 0, 10);
-        DMG_HP = b.defineInRange("hpMultiplier", 1.35, 0, 10);
-        DMG_TRACER = b.defineInRange("tracerMultiplier", 1.0, 0, 10);
-        DMG_SUBSONIC = b.defineInRange("subsonicMultiplier", 0.85, 0, 10);
         DMG_CAP = b.defineInRange("finalDamageMultiplierCap", 3.0, 0.1, 100);
-        b.comment("Legacy generic multipliers above are kept for config compatibility; ammo type damage in ammo_types.json drives damage now.");
         AMMO_DAMAGE_MUL = b.comment("Global multiplier on ammo type damage values from ammo_types.json.").defineInRange("variantDamageMultiplier", 1.0, 0, 10);
         VELOCITY_FALLOFF = b.comment("Distance falloff strength from muzzle velocity (ammo_types.json velocity). 0 disables; faster rounds keep damage farther.").defineInRange("velocityFalloffStrength", 1.0, 0, 10);
         PEN_CURVE_STEEPNESS = b.comment("Penetration curve steepness: smaller = sharper threshold at penetration == armor rating.").defineInRange("penetrationCurveSteepness", 8.0, 0.5, 50);

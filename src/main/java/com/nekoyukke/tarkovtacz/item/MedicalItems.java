@@ -117,7 +117,7 @@ public final class MedicalItems {
             if (!consumeWholeItem() && stack.getCount() > 1 && !player.getAbilities().instabuild) {
                 ItemStack excess = stack.copy(); excess.setCount(stack.getCount() - 1);
                 stack.setCount(1);
-                com.nekoyukke.tarkovtacz.TarkovTacz.giveOrDrop(player, excess);
+                com.nekoyukke.tarkovtacz.Events.giveOrOverflow(player, excess);
             }
             BodyHealth body = BodyHealth.load(player);
             if (!canUse(body, stack) || !applyEffect(player, body, stack)) {

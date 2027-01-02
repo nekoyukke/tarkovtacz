@@ -42,7 +42,6 @@ public final class AmmoTypes {
     /** Caliber base production cost (TaCZ existing ammo recipe values). */
     public record BaseCost(int count, List<Material> materials) {}
     /** Scaled production cost for one ammo type. */
-    public record Cost(int count, List<Material> materials) {}
 
     private record Table(List<AmmoDef> defs, Map<String, BaseCost> baseCosts,
                          Map<String, String> labels, Set<String> disabled) {}
@@ -177,7 +176,6 @@ public final class AmmoTypes {
     public static boolean isDisabled(String ammoId) {
         return table.disabled().contains(canonicalCaliber(ammoId));
     }
-    public static Set<String> disabledCalibers() { return table.disabled(); }
     /** Neutral placeholder for a disabled caliber: no type identity,
      *  damage 1.0, no glow, jam multiplier 1. Never listed anywhere. */
     public static AmmoDef neutralDef(String ammoId) {
@@ -198,11 +196,6 @@ public final class AmmoTypes {
         if (table.disabled().contains(cal)) return true; // entry exists, disabled
         for (AmmoDef v : table.defs()) if (v.caliber().equals(cal)) return true;
         return false;
-    }
-    /** Base production cost for a caliber (config override or default fallback). */
-    public static BaseCost baseCostFor(String ammoId) {
-        BaseCost b = table.baseCosts().get(canonicalCaliber(ammoId));
-        return b != null ? b : DEFAULT_BASE_COST;
     }
     /** Resolve a stored ammo type id; falls back to the representative of the generic type. */
     public static AmmoDef resolve(String ammoId, String typeId, AmmoType type) {
@@ -255,7 +248,7 @@ public final class AmmoTypes {
             new AmmoDef(caliberKey, label, "subsonic", "Subsonic", 20, 0.85, AmmoType.SUBSONIC, false, true, 0.6, 2, true, 300, glow, 0, 0, false));
     }
 
-    // ---------- ballistics / cost ----------
+    // ---------- ballistics ----------
     /**
      * Fraction of damage that gets through armor. armorRating is on the same
      * scale as penetration (Tarkov: class N armor ~= N*10). At penetration ==
@@ -290,30 +283,6 @@ public final class AmmoTypes {
         if (named) return globalMul * penFactor;
         return def.damage() * globalMul * penFactor
             * velocityFactor(distance, def.velocity(), velocityStrength);
-    }
-    /** Production count for a cost tier relative to the caliber's base recipe count. */
-    public static int productionCount(int baseCount, int costTier) {
-        double f = switch (Math.max(1, Math.min(5, costTier))) {
-            case 1 -> 1.0; case 2 -> 0.8; case 3 -> 0.6; case 4 -> 0.45; default -> 0.3;
-        };
-        return Math.max(1, (int) Math.round(baseCount * f));
-    }
-    /**
-     * Production cost of one batch: the caliber's base cost (existing TaCZ
-     * ammo recipe values) scaled by cost tier. Higher tiers produce fewer
-     * rounds and add penetrator materials. Mirrored by
-     * tools/generate_ammo_recipes.py for the bundled workbench recipes.
-     */
-    public static Cost costFor(BaseCost base, int costTier) {
-        int t = Math.max(1, Math.min(5, costTier));
-        List<Material> mats = new ArrayList<>(base.materials());
-        if (t >= 3) mats.add(new Material("forge:nuggets/iron", true, t * 2));
-        if (t >= 4) mats.add(new Material("forge:ingots/iron", true, t - 2));
-        if (t >= 5) mats.add(new Material("forge:gems/lapis", true, 2));
-        return new Cost(productionCount(base.count(), t), List.copyOf(mats));
-    }
-    public static Cost costFor(AmmoDef def) {
-        return costFor(baseCostFor(def.caliber()), def.costTier());
     }
     // ---------- glow color parsing ----------
     /**

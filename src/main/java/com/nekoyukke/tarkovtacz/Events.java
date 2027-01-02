@@ -377,7 +377,7 @@ public final class Events {
                 excess.addAll(GunState.drainOverflow(gun)); // crafted over-queue: return, never truncate
                 Map<String, Integer> grouped = new LinkedHashMap<>();
                 for (GunState.Round r : excess) grouped.merge(r.encode(), 1, Integer::sum);
-                grouped.forEach((k, n) -> { GunState.Round r = GunState.Round.decode(k); TarkovTacz.giveOrDrop(player, TarkovTacz.makeAmmoDef(r.ammoId(), r.def(), n)); });
+                grouped.forEach((k, n) -> { GunState.Round r = GunState.Round.decode(k); giveOrOverflow(player, TarkovTacz.makeAmmoDef(r.ammoId(), r.def(), n)); });
                 queue = new ArrayList<>(full.subList(0, capTotal));
                 TarkovTacz.syncCounts(gun, capTotal);
                 total = capTotal;
@@ -501,7 +501,7 @@ public final class Events {
             Map<String, Integer> grouped = new LinkedHashMap<>();
             for (GunState.Round r : excess) grouped.merge(r.encode(), 1, Integer::sum);
             grouped.forEach((k, n) -> { GunState.Round r = GunState.Round.decode(k);
-                TarkovTacz.giveOrDrop(player, TarkovTacz.makeAmmoDef(r.ammoId(), r.def(), n)); });
+                giveOrOverflow(player, TarkovTacz.makeAmmoDef(r.ammoId(), r.def(), n)); });
             newMagQueue = new ArrayList<>(newMagQueue.subList(0, GunState.magCapacity(newMag)));
         }
         List<GunState.Round> newQueue = new ArrayList<>();
@@ -1539,7 +1539,7 @@ public final class Events {
         for (GunState.Round r : full.subList(capTotal, full.size())) grouped.merge(r.encode(), 1, Integer::sum);
         for (GunState.Round r : GunState.drainOverflow(gun)) grouped.merge(r.encode(), 1, Integer::sum);
         grouped.forEach((k, n) -> { GunState.Round r = GunState.Round.decode(k);
-            TarkovTacz.giveOrDrop(player, TarkovTacz.makeAmmoDef(r.ammoId(), r.def(), n)); });
+            giveOrOverflow(player, TarkovTacz.makeAmmoDef(r.ammoId(), r.def(), n)); });
         GunState.setQueue(gun, new ArrayList<>(full.subList(0, capTotal)));
         TarkovTacz.syncCounts(gun, capTotal);
     }
@@ -1721,18 +1721,44 @@ public final class Events {
             })));
         e.getDispatcher().register(root);
     }
-    private static int ammoList(CommandSourceStack p, String caliberFilter) {
+    // ---------- command report helpers (inspect / dump / ammo list) ----------
+    private static String systemsLine() {
+        return "systems grid=" + Config.ENABLE_GRID.get()
+            + " ammoTypes=" + Config.ENABLE_AMMO_TYPES.get()
+            + " jam=" + Config.ENABLE_JAM.get()
+            + " magazines=" + Config.ENABLE_MAGAZINES.get();
+    }
+    private static Map<String, List<AmmoTypes.AmmoDef>> ammoByCaliber() {
         Map<String, List<AmmoTypes.AmmoDef>> byCaliber = new TreeMap<>();
         for (AmmoTypes.AmmoDef v : AmmoTypes.all())
             byCaliber.computeIfAbsent(v.caliber(), k -> new ArrayList<>()).add(v);
-        for (var en : byCaliber.entrySet()) {
+        return byCaliber;
+    }
+    private static String ammoLine(String caliber, List<AmmoTypes.AmmoDef> list,
+                                   boolean flags) {
+        StringBuilder sb = new StringBuilder(caliber).append(": ");
+        for (AmmoTypes.AmmoDef v : list) {
+            sb.append(v.id()).append("(pen").append(String.format("%.0f", v.penetration()))
+              .append("/dmg").append(String.format("%.2f", v.damage()));
+            if (flags)
+                sb.append(v.tracer() ? "/tracer" : "").append(v.subsonic() ? "/sub" : "");
+            sb.append(") ");
+        }
+        return sb.toString();
+    }
+    private static Profile profileOfGun(Map.Entry<ResourceLocation, CommonGunIndex> en) {
+        String caliber = String.valueOf(en.getValue().getGunData().getAmmoId());
+        String feed = en.getValue().getGunData().getReloadData().getType() == FeedType.MAGAZINE
+            ? "magazine" : "internal";
+        if (!Config.ENABLE_MAGAZINES.get()) feed = "internal"; // reflect system OFF
+        return Profile.resolve(en.getKey().toString(), en.getKey().getPath(),
+            caliber, feed, en.getValue().getType());
+    }
+    private static int ammoList(CommandSourceStack p, String caliberFilter) {
+        for (var en : ammoByCaliber().entrySet()) {
             if (caliberFilter != null && !en.getKey().equals(AmmoTypes.canonicalCaliber(caliberFilter))) continue;
-            StringBuilder sb = new StringBuilder("[tarkovtacz] ").append(en.getKey()).append(": ");
-            for (AmmoTypes.AmmoDef v : en.getValue())
-                sb.append(v.id()).append("(pen").append(String.format("%.0f", v.penetration()))
-                  .append("/dmg").append(String.format("%.2f", v.damage()))
-                  .append(v.tracer() ? "/tracer" : "").append(v.subsonic() ? "/sub" : "").append(") ");
-            p.sendSystemMessage(Component.literal(sb.toString()));
+            p.sendSystemMessage(Component.literal(
+                "[tarkovtacz] " + ammoLine(en.getKey(), en.getValue(), true)));
         }
         return 1;
     }
@@ -1747,9 +1773,7 @@ public final class Events {
     }
     private static String describeGun(ResourceLocation gunId, CommonGunIndex idx) {
         String caliber = String.valueOf(idx.getGunData().getAmmoId());
-        String feed = idx.getGunData().getReloadData().getType() == FeedType.MAGAZINE ? "magazine" : "internal";
-        if (!Config.ENABLE_MAGAZINES.get()) feed = "internal"; // reflect system OFF
-        Profile prof = Profile.resolve(gunId.toString(), gunId.getPath(), caliber, feed, idx.getType());
+        Profile prof = profileOfGun(Map.entry(gunId, idx));
         var parsed = AmmoTypes.parseAmmoId(caliber);
         var def = AmmoTypes.resolve(caliber, null, AmmoType.FMJ);
         int[] ext = idx.getGunData().getExtendedMagAmmoAmount();
@@ -1772,9 +1796,7 @@ public final class Events {
         }
         boolean arcana = net.minecraftforge.fml.ModList.get().getMods().stream()
             .anyMatch(m -> ArcanaCompat.isArcanaModId(m.getModId()));
-        p.sendSystemMessage(Component.literal("[tarkovtacz] systems grid=" + Config.ENABLE_GRID.get()
-            + " ammoTypes=" + Config.ENABLE_AMMO_TYPES.get() + " jam=" + Config.ENABLE_JAM.get()
-            + " magazines=" + Config.ENABLE_MAGAZINES.get()));
+        p.sendSystemMessage(Component.literal("[tarkovtacz] " + systemsLine()));
         p.sendSystemMessage(Component.literal("[tarkovtacz] guns=" + guns.size() + " namespaces=" + byNs
             + " calibers=" + calibers.size() + " arcana=" + arcana));
         Map<String, Integer> typeCounts = new TreeMap<>();
@@ -1794,32 +1816,18 @@ public final class Events {
             Path dir = net.minecraftforge.fml.loading.FMLPaths.CONFIGDIR.get();
             Path file = dir.resolve("tarkovtacz-dump.txt");
             StringBuilder sb = new StringBuilder();
-            sb.append("# systems grid=").append(Config.ENABLE_GRID.get())
-              .append(" ammoTypes=").append(Config.ENABLE_AMMO_TYPES.get())
-              .append(" jam=").append(Config.ENABLE_JAM.get())
-              .append(" magazines=").append(Config.ENABLE_MAGAZINES.get()).append('\n');
+            sb.append("# ").append(systemsLine()).append('\n');
             sb.append("# tarkovtacz control dump. Copy lines into config profiles to override.\n");
             sb.append("# format: <gunId>;family=<family>;feed=magazine|internal;jamMul=1.0;damageMul=1.0\n");
             for (var en : allGuns()) {
-                String caliber = String.valueOf(en.getValue().getGunData().getAmmoId());
-                String feed = en.getValue().getGunData().getReloadData().getType() == FeedType.MAGAZINE ? "magazine" : "internal";
-                if (!Config.ENABLE_MAGAZINES.get()) feed = "internal";
-                Profile prof = Profile.resolve(en.getKey().toString(), en.getKey().getPath(), caliber, feed,
-                    en.getValue().getType());
+                Profile prof = profileOfGun(en);
                 sb.append("# ").append(describeGun(en.getKey(), en.getValue())).append('\n');
+                // config copy-paste template line (dump's unique value)
                 sb.append(en.getKey()).append(";family=").append(prof.family).append(";feed=").append(prof.feed).append('\n');
             }
             sb.append("# ammo types (edit config/tarkovtacz/ammo_types.json, then /tarkovtacz ammo reload)\n");
-            Map<String, List<AmmoTypes.AmmoDef>> byCaliber = new TreeMap<>();
-            for (AmmoTypes.AmmoDef v : AmmoTypes.all())
-                byCaliber.computeIfAbsent(v.caliber(), k -> new ArrayList<>()).add(v);
-            byCaliber.forEach((cal, list) -> {
-                sb.append("# ").append(cal).append(": ");
-                for (AmmoTypes.AmmoDef v : list)
-                    sb.append(v.id()).append("(pen").append(String.format("%.0f", v.penetration()))
-                      .append("/dmg").append(String.format("%.2f", v.damage())).append(") ");
-                sb.append('\n');
-            });
+            ammoByCaliber().forEach((cal, list) ->
+                sb.append("# ").append(ammoLine(cal, list, false)).append('\n'));
             Files.writeString(file, sb.toString());
             p.sendSystemMessage(Component.literal("[tarkovtacz] wrote " + file));
             return 1;
@@ -1845,12 +1853,8 @@ public final class Events {
                 || !(kit.getItem() instanceof SimpleItems.CleaningKit)) return;
         e.setCanceled(true);
         e.setCancellationResult(net.minecraft.world.InteractionResult.SUCCESS);
-        if (GunState.condition(gun) >= 100 && GunState.heat(gun) <= 0) return;
-        GunState.setCondition(gun, GunState.condition(gun) + 30);
-        GunState.setHeat(gun, 0);
-        if (!player.getAbilities().instabuild) kit.shrink(1);
-        msg(player, "msg.tarkovtacz.cleaned", String.format("%.0f", GunState.condition(gun)));
-        player.getInventory().setChanged();
+        if (SimpleItems.CleaningKit.needsCleaning(gun))
+            SimpleItems.CleaningKit.clean(player, gun, kit);
     }
     @SubscribeEvent
     public static void onPickup(EntityItemPickupEvent e) {
@@ -2269,6 +2273,13 @@ public final class Events {
             return;
         }
         if (!Config.ENABLE_GRID.get()) return;
+        // v1.7.1: the loadout screen's gear tab is the canonical worn-
+        // container view (in-screen equip/unequip lives there too), so
+        // N/B open it instead of the single-container grid. The single
+        // grid remains only as the fallback for configurations with no
+        // loadout UI (overhaul + stash + mail all off), where it is the
+        // only way to reach worn contents. Shift+N/B unequip is kept.
+        if (Loadout.loadoutUiEnabled()) { openLoadout(player, LoadoutMenu.TAB_GEAR); return; }
         ItemStack worn = PlayerData.get(player, slot);
         if (worn.isEmpty()) { msg(player, "msg.tarkovtacz.nothing_equipped"); return; }
         if (!(worn.getItem() instanceof ContainerItem ci)) return;
@@ -2285,6 +2296,9 @@ public final class Events {
 
     // ---------- v1.6.0 loadout (inventory overhaul / weapon slots) ----------
     public static void openLoadout(ServerPlayer player) {
+        openLoadout(player, LoadoutMenu.TAB_GEAR);
+    }
+    public static void openLoadout(ServerPlayer player, int tab) {
         // Stash/mail alone also open the loadout screen (their UI lives
         // there); pockets/sorting still require the overhaul itself.
         if (!Loadout.loadoutUiEnabled()) return;
@@ -2292,7 +2306,11 @@ public final class Events {
         boolean mail = StashMail.mailEnabled();
         net.minecraftforge.network.NetworkHooks.openScreen(player,
             new net.minecraft.world.SimpleMenuProvider(
-                (id, inv, p) -> new LoadoutMenu(id, inv, dims, mail),
+                (id, inv, p) -> {
+                    LoadoutMenu menu = new LoadoutMenu(id, inv, dims, mail);
+                    menu.setActiveTab(tab); // refused when unavailable
+                    return menu;
+                },
                 Component.translatable("screen.tarkovtacz.loadout")),
             buf -> LoadoutMenu.writeDims(buf, dims, mail));
     }
@@ -2302,15 +2320,29 @@ public final class Events {
         for (ItemStack s : Loadout.extractPockets(player))
             giveOrOverflow(player, s);
     }
-    /** Insert into pockets -> worn rig -> worn backpack. Returns leftover
-     *  count. Container items never nest. Worn containers are skipped when
+    /** Insert into pockets -> worn rig -> worn backpack (the grid head
+     *  of Loadout.sortingDestinationOrder). Returns leftover count.
+     *  Container items never nest. Worn containers are skipped when
      *  equip is disabled (inert storage). */
     private static int insertIntoLoadoutGrids(ServerPlayer player, ItemStack stack) {
         if (stack.isEmpty() || stack.getItem() instanceof ContainerItem) return stack.getCount();
         ItemStack moving = stack.copy();
-        // Pockets only while the overhaul is on: with it off there is no
-        // loadout screen, so filing items there made them invisible.
-        if (Loadout.overhaulEnabled()) {
+        for (Loadout.ShiftDest dest : Loadout.sortingDestinationOrder()) {
+            if (moving.isEmpty()) return 0;
+            if (dest == Loadout.ShiftDest.POCKETS || dest == Loadout.ShiftDest.RIG
+                    || dest == Loadout.ShiftDest.BACKPACK)
+                insertIntoGridDest(player, moving, dest);
+        }
+        return moving.getCount();
+    }
+    /** One grid destination of the sorting order; mutates moving down. */
+    private static void insertIntoGridDest(ServerPlayer player, ItemStack moving,
+                                           Loadout.ShiftDest dest) {
+        if (moving.isEmpty() || moving.getItem() instanceof ContainerItem) return;
+        if (dest == Loadout.ShiftDest.POCKETS) {
+            // Pockets only while the overhaul is on: with it off there is
+            // no loadout screen, so filing items there made them invisible.
+            if (!Loadout.overhaulEnabled()) return;
             Loadout.sanitizePockets(player, s -> giveOrOverflow(player, s));
             int[] dims = Loadout.pocketDims();
             ItemStack pockets = Loadout.pocketsStack(player);
@@ -2320,28 +2352,45 @@ public final class Events {
                 Loadout.setPocketsStack(player, pockets);
                 moving.setCount(leftover);
             }
-            if (moving.isEmpty()) return 0;
+            return;
         }
-        if (Config.ENABLE_EQUIP.get() && Config.ENABLE_GRID.get()) {
-            for (PlayerData.EquipSlot slot : PlayerData.EquipSlot.values()) {
-                ItemStack worn = PlayerData.get(player, slot);
-                if (PlayerData.slotOf(worn) != slot) continue;
-                ContainerItem ci = (ContainerItem) worn.getItem();
-                // Persist sanitize ejections before inserting: discarding
-                // the copy after ejecting duplicated them every 10 ticks.
-                if (GridStore.sanitize(worn, ci.cols(), ci.rows(),
-                        s -> giveOrOverflow(player, s))
-                        && !PlayerData.set(player, slot, worn)) continue;
-                int leftover = GridStore.insert(worn, ci.cols(), ci.rows(), moving,
-                    Nesting.kindOfContainer(worn), Nesting.siccEnabled());
-                if (leftover < moving.getCount()) {
-                    if (!PlayerData.set(player, slot, worn)) continue;
-                    moving.setCount(leftover);
-                    if (moving.isEmpty()) return 0;
+        if (!Config.ENABLE_EQUIP.get() || !Config.ENABLE_GRID.get()) return;
+        PlayerData.EquipSlot slot = dest == Loadout.ShiftDest.RIG
+            ? PlayerData.EquipSlot.RIG : PlayerData.EquipSlot.BACKPACK;
+        ItemStack worn = PlayerData.get(player, slot);
+        if (PlayerData.slotOf(worn) != slot) return;
+        ContainerItem ci = (ContainerItem) worn.getItem();
+        // Persist sanitize ejections before inserting: discarding
+        // the copy after ejecting duplicated them every 10 ticks.
+        if (GridStore.sanitize(worn, ci.cols(), ci.rows(),
+                s -> giveOrOverflow(player, s))
+                && !PlayerData.set(player, slot, worn)) return;
+        int leftover = GridStore.insert(worn, ci.cols(), ci.rows(), moving,
+            Nesting.kindOfContainer(worn), Nesting.siccEnabled());
+        if (leftover < moving.getCount()) {
+            if (!PlayerData.set(player, slot, worn)) return;
+            moving.setCount(leftover);
+        }
+    }
+    /** File a stack through the full sorting order (grids -> fitting
+     *  hotbar slot -> stash -> mail). Mutates stack down by whatever
+     *  landed; a leftover stays with the caller (never dropped).
+     *  Containers skip the grids and the hotbar. */
+    private static void fileBySortingOrder(ServerPlayer player, ItemStack stack,
+                                           int excludeSlot) {
+        boolean container = stack.getItem() instanceof ContainerItem;
+        for (Loadout.ShiftDest dest : Loadout.sortingDestinationOrder()) {
+            if (stack.isEmpty()) return;
+            switch (dest) {
+                case POCKETS, RIG, BACKPACK -> {
+                    if (!container) insertIntoGridDest(player, stack, dest);
                 }
+                case HOTBAR -> { if (!container) tryHotbarDestination(player, stack, excludeSlot); }
+                case STASH -> fileToStashMail(player, stack, false);
+                case MAIL -> fileToStashMail(player, stack, true);
+                case POUCH -> { /* sorting never uses the pouch */ }
             }
         }
-        return moving.getCount();
     }
     /** Try the fitting hotbar destination (weapon slot for a gun,
      *  quick slot for the rest), excluding excludeSlot (the source).
@@ -2388,14 +2437,8 @@ public final class Events {
      *  filing never uses the pouch; stash/mail are only the homeless
      *  last resort (no overflow section any more). */
     private static ItemStack relocateFromHotbar(ServerPlayer player, ItemStack stack, int sourceSlot) {
-        int leftover = insertIntoLoadoutGrids(player, stack);
-        ItemStack rest = stack.copy(); rest.setCount(leftover);
-        if (rest.isEmpty()) return ItemStack.EMPTY;
-        tryHotbarDestination(player, rest, sourceSlot);
-        if (rest.isEmpty()) return ItemStack.EMPTY;
-        // Violation item with nowhere else to go: stash, then mail.
-        // Never drops; a leftover stays in the slot and retries.
-        fileToStashMail(player, rest);
+        ItemStack rest = stack.copy();
+        fileBySortingOrder(player, rest, sourceSlot);
         return rest.isEmpty() ? ItemStack.EMPTY : rest;
     }
     private static void processLoadout(ServerPlayer player, long now) {
@@ -2469,12 +2512,9 @@ public final class Events {
                 // skip the grids and file straight to stash/mail. A
                 // leftover (stash+mail disabled/full) stays put.
                 int before = s.getCount();
-                int leftover = insertIntoLoadoutGrids(player, s);
-                ItemStack rest = s.copy(); rest.setCount(leftover);
-                if (!rest.isEmpty() && !(rest.getItem() instanceof ContainerItem))
-                    tryHotbarDestination(player, rest, -1);
-                if (!rest.isEmpty()) fileToStashMail(player, rest);
-                leftover = rest.getCount();
+                ItemStack rest = s.copy();
+                fileBySortingOrder(player, rest, -1);
+                int leftover = rest.getCount();
                 if (leftover < before) {
                     if (leftover == 0) inv.setItem(i, ItemStack.EMPTY);
                     else s.setCount(leftover);

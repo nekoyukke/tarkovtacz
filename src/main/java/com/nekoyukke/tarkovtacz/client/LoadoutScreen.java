@@ -162,33 +162,13 @@ public class LoadoutScreen extends AbstractContainerScreen<LoadoutMenu> {
             g.drawString(font, sectionLabel(section), sx, sy - 11,
                 present ? 0xFFB8C4D0 : 0xFF5A646E, false);
             int[] actual = menu.actualDims(section);
-            for (int y = 0; y < rows; y++) for (int x = 0; x < cols; x++) {
-                int cx = sx + x * LoadoutMenu.CELL, cy = sy + y * LoadoutMenu.CELL;
-                boolean usable = x < actual[0] && y < actual[1];
-                g.fill(cx, cy, cx + 17, cy + 17, usable ? 0xFF1C242C : 0xFF12181E);
-                g.renderOutline(cx, cy, 17, 17, usable ? 0xFF3A4652 : 0xFF232B33);
-            }
+            GridRender.cells(g, sx, sy, cols, rows, actual[0], actual[1]);
             ItemStack container = menu.sectionStack(section);
             List<GridStore.Placement> placements =
                 container.isEmpty() ? List.of() : GridStore.load(container);
             cached[section] = placements;
-            for (GridStore.Placement p : placements) {
-                if (p.isRaw()) {
-                    int cx = sx + p.x * LoadoutMenu.CELL, cy = sy + p.y * LoadoutMenu.CELL;
-                    g.fill(cx, cy, cx + 17, cy + 17, 0xFF33262E);
-                    g.drawString(font, "?", cx + 6, cy + 5, 0xFFAA88AA, false);
-                    continue;
-                }
-                int[] s = ItemSizes.sizeOf(p.stack);
-                GridMath.Rect r = GridMath.rect(p.x, p.y, s[0], s[1], p.rotated);
-                int cx = sx + r.x() * LoadoutMenu.CELL, cy = sy + r.y() * LoadoutMenu.CELL;
-                g.fill(cx, cy, cx + r.w() * LoadoutMenu.CELL - 1, cy + r.h() * LoadoutMenu.CELL - 1, 0xFF2A3644);
-                g.renderOutline(cx, cy, r.w() * LoadoutMenu.CELL - 1, r.h() * LoadoutMenu.CELL - 1, 0xFF8AA0B4);
-                int ix = cx + (r.w() * LoadoutMenu.CELL - 16) / 2;
-                int iy = cy + (r.h() * LoadoutMenu.CELL - 16) / 2;
-                g.renderItem(p.stack, ix, iy);
-                g.renderItemDecorations(font, p.stack, ix, iy);
-            }
+            for (GridStore.Placement p : placements)
+                GridRender.placement(g, font, sx, sy, p);
             // carried footprint highlight
             ItemStack carried = menu.getCarried();
             int[] cell = cellAt(section, mouseX, mouseY);
@@ -197,18 +177,14 @@ public class LoadoutScreen extends AbstractContainerScreen<LoadoutMenu> {
                 GridMath.Rect cand = GridMath.rect(cell[0], cell[1], s[0], s[1], rotated);
                 boolean ok = GridMath.canPlace(actual[0], actual[1], GridStore.rects(placements), cand, -1)
                     && Nesting.canPlaceInGrid(LoadoutMenu.sectionKind(section), carried, Nesting.siccEnabled());
-                int cx = sx + cand.x() * LoadoutMenu.CELL, cy = sy + cand.y() * LoadoutMenu.CELL;
-                g.fill(cx, cy, cx + cand.w() * LoadoutMenu.CELL - 1, cy + cand.h() * LoadoutMenu.CELL - 1,
-                    ok ? 0x5533CC66 : 0x55CC3333);
+                GridRender.highlight(g, sx, sy, cand, ok);
             }
         }
     }
     private int[] cellAt(int section, double mouseX, double mouseY) {
-        int gx = (int) Math.floor((mouseX - leftPos - menu.sectionX[section]) / LoadoutMenu.CELL);
-        int gy = (int) Math.floor((mouseY - topPos - menu.sectionY[section]) / LoadoutMenu.CELL);
         int[] actual = menu.actualDims(section);
-        return gx >= 0 && gy >= 0 && gx < actual[0] && gy < actual[1]
-            ? new int[]{gx, gy} : null;
+        return GridRender.cellAt(leftPos + menu.sectionX[section],
+            topPos + menu.sectionY[section], actual[0], actual[1], mouseX, mouseY);
     }
     @Override public boolean mouseClicked(double mouseX, double mouseY, int button) {
         if (button == 1) {
@@ -292,13 +268,11 @@ public class LoadoutScreen extends AbstractContainerScreen<LoadoutMenu> {
                 if (!LoadoutMenu.sectionVisibleInTab(section, tab)) continue;
                 int[] cell = cellAt(section, mouseX, mouseY);
                 if (cell == null) continue;
-                for (GridStore.Placement p : cached[section]) {
-                    if (p.isRaw()) continue;
-                    int[] s = ItemSizes.sizeOf(p.stack);
-                    if (GridMath.rect(p.x, p.y, s[0], s[1], p.rotated).contains(cell[0], cell[1])) {
-                        g.renderTooltip(font, p.stack, mouseX, mouseY);
-                        return;
-                    }
+                GridStore.Placement hovered =
+                    GridRender.placementAt(cached[section], cell[0], cell[1]);
+                if (hovered != null) {
+                    g.renderTooltip(font, hovered.stack, mouseX, mouseY);
+                    return;
                 }
             }
         }

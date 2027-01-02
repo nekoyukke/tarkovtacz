@@ -37,16 +37,19 @@ public final class ItemSizeConfig {
     private static final int[] ONE = {1, 1};
     private static final Table EMPTY = new Table(ONE, Map.of(), ONE, Map.of(),
         List.of(), Set.of(), ONE, ONE, Map.of(), Map.of(), Map.of(), Map.of());
-    private static volatile Table table = EMPTY;
-    private static volatile String sourceJson = null;
-    private static volatile Path configFile = null;
-    private static volatile Table localTable = null;
-    private static volatile String localJson = null;
-    private static volatile boolean serverApplied = false;
-    private static volatile int generation = 0;
-
     /** Safety caps only (basic rules), not content. */
     public static final int MAX_JSON_BYTES = 240_000;
+    private static volatile int generation = 0;
+    // Load / server-sync / restore lifecycle shared with
+    // magazine_names.json (JsonTableLoader); generation bumps on every
+    // table change for the ItemSizes cache key.
+    private static final com.nekoyukke.tarkovtacz.JsonTableLoader<Table> LOADER =
+        new com.nekoyukke.tarkovtacz.JsonTableLoader<>("item_sizes.json",
+            "1x1 fallback sizes used", MAX_JSON_BYTES, EMPTY,
+            ItemSizeConfig::parseTable, ItemSizeConfig::defaultJson,
+            () -> generation++);
+    private static Table table() { return LOADER.table(); }
+
     private static final int MAX_ENTRIES = 512;
     private static final int MAX_DIM = 16;
     /** Container grid caps (v1.7.0): config dimensions clamp to
@@ -56,39 +59,39 @@ public final class ItemSizeConfig {
     public static final int MAX_CONTAINER_COLS = 16;
     public static final int MAX_CONTAINER_ROWS = 12;
 
-    public static String sourceJson() { return sourceJson; }
-    public static Path configFile() { return configFile; }
+    public static String sourceJson() { return LOADER.sourceJson(); }
+    public static Path configFile() { return LOADER.configFile(); }
     /** Bumped on every table change; ItemSizes mixes it into its cache key. */
     public static int generation() { return generation; }
 
     // ---------- lookups (values all from config) ----------
-    public static int[] fallback() { return table.fallback().clone(); }
+    public static int[] fallback() { return table().fallback().clone(); }
     public static int[] gunType(String type) {
-        int[] s = table.gunTypes().get(norm(type));
-        if (s == null) s = table.gunTypes().get("default");
-        return (s == null ? table.fallback() : s).clone();
+        int[] s = table().gunTypes().get(norm(type));
+        if (s == null) s = table().gunTypes().get("default");
+        return (s == null ? table().fallback() : s).clone();
     }
-    public static int[] ammo() { return table.ammo().clone(); }
+    public static int[] ammo() { return table().ammo().clone(); }
     public static int[] attachmentType(String type) {
-        int[] s = table.attachmentTypes().get(norm(type));
-        if (s == null) s = table.attachmentTypes().get("default");
-        return (s == null ? table.fallback() : s).clone();
+        int[] s = table().attachmentTypes().get(norm(type));
+        if (s == null) s = table().attachmentTypes().get("default");
+        return (s == null ? table().fallback() : s).clone();
     }
     public static int[] magazine(String family, int capacity) {
-        for (Threshold t : table.magazineThresholds())
+        for (Threshold t : table().magazineThresholds())
             if (capacity >= t.minCapacity()) return t.size().clone();
-        if (table.magazineSmallFamilies().contains(norm(family)))
-            return table.magazineSmallSize().clone();
-        return table.magazineDefault().clone();
+        if (table().magazineSmallFamilies().contains(norm(family)))
+            return table().magazineSmallSize().clone();
+        return table().magazineDefault().clone();
     }
     public static int[] armorSlot(String slot) {
-        int[] s = table.armorSlots().get(norm(slot));
-        if (s == null) s = table.armorSlots().get("default");
-        return (s == null ? table.fallback() : s).clone();
+        int[] s = table().armorSlots().get(norm(slot));
+        if (s == null) s = table().armorSlots().get("default");
+        return (s == null ? table().fallback() : s).clone();
     }
     /** Size for a vanilla item-class key (sword/bow/block/...), or null. */
     public static int[] itemClass(String key) {
-        int[] s = table.itemClasses().get(norm(key));
+        int[] s = table().itemClasses().get(norm(key));
         return s == null ? null : s.clone();
     }
     /** Name-keyword size: longest matching keyword wins (specificity),
@@ -98,7 +101,7 @@ public final class ItemSizeConfig {
         if (itemPath == null) return null;
         String path = itemPath.toLowerCase(Locale.ROOT);
         Map.Entry<String, int[]> best = null;
-        for (Map.Entry<String, int[]> en : table.nameKeywords().entrySet())
+        for (Map.Entry<String, int[]> en : table().nameKeywords().entrySet())
             if (!en.getKey().isEmpty() && path.contains(en.getKey())
                     && (best == null || en.getKey().length() > best.getKey().length()))
                 best = en;
@@ -107,7 +110,7 @@ public final class ItemSizeConfig {
     /** Container grid dimensions from config; null when absent/broken so the
      *  caller keeps its registration default (contents are never squeezed). */
     public static int[] container(String kind) {
-        int[] s = table.containers().get(norm(kind));
+        int[] s = table().containers().get(norm(kind));
         return s == null ? null : s.clone();
     }
 
@@ -117,11 +120,9 @@ public final class ItemSizeConfig {
 
     // ---------- loading ----------
     public static String defaultJson() {
-        try (InputStream in = ItemSizeConfig.class.getResourceAsStream(
-                "/assets/tarkovtacz/item_sizes_default.json")) {
-            if (in != null) return new String(in.readAllBytes(), StandardCharsets.UTF_8);
-        } catch (IOException ignored) {}
-        return "{\"version\":1}";
+        return com.nekoyukke.tarkovtacz.JsonTableLoader.bundledDefault(
+            ItemSizeConfig.class, "/assets/tarkovtacz/item_sizes_default.json",
+            "{\"version\":1}");
     }
 
     static Table parseTable(String json) {
@@ -211,67 +212,9 @@ public final class ItemSizeConfig {
         } catch (Exception e) { return null; }
     }
 
-    /** Replace the active table. On error: 1x1 fallback everywhere and the
-     *  error message is returned (never a stale or half-parsed table). */
-    public static synchronized String replaceFromJson(String json) {
-        generation++;
-        if (json == null || json.getBytes(StandardCharsets.UTF_8).length > MAX_JSON_BYTES) {
-            table = EMPTY; sourceJson = null;
-            return "item_sizes.json too large (max " + MAX_JSON_BYTES + " bytes); 1x1 fallback sizes used";
-        }
-        try {
-            table = parseTable(json);
-            sourceJson = json;
-            return null;
-        } catch (IllegalArgumentException | StackOverflowError e) {
-            table = EMPTY; sourceJson = null;
-            return "invalid item_sizes.json; 1x1 fallback sizes used";
-        }
-    }
-
-    /** Load (writing the bundled default first if absent). Returns error or null. */
-    public static synchronized String loadFromFile(Path file) {
-        configFile = file;
-        try {
-            if (!Files.exists(file)) {
-                Files.createDirectories(file.getParent());
-                Files.writeString(file, defaultJson());
-            }
-            if (Files.size(file) > MAX_JSON_BYTES) {
-                String err = replaceFromJson(null);
-                localTable = table; localJson = sourceJson; serverApplied = false;
-                return err;
-            }
-            String err = replaceFromJson(Files.readString(file));
-            localTable = table; localJson = sourceJson; serverApplied = false;
-            return err;
-        } catch (IOException e) {
-            generation++;
-            table = EMPTY; sourceJson = null;
-            localTable = table; localJson = null; serverApplied = false;
-            return "cannot read " + file + ": " + e.getMessage() + "; 1x1 fallback sizes used";
-        }
-    }
-
-    public static synchronized String applyServerJson(String json) {
-        if (!serverApplied) { localTable = table; localJson = sourceJson; }
-        String err = replaceFromJson(json);
-        serverApplied = true;
-        return err;
-    }
-
-    public static synchronized void restoreLocal() {
-        if (!serverApplied) return;
-        serverApplied = false;
-        generation++;
-        if (localTable != null) {
-            table = localTable; sourceJson = localJson;
-        } else if (configFile != null) {
-            loadFromFile(configFile);
-        }
-    }
-
-    public static synchronized void ensureLoaded(Path file) {
-        loadFromFile(file);
-    }
+    public static String replaceFromJson(String json) { return LOADER.replaceFromJson(json); }
+    public static String loadFromFile(Path file) { return LOADER.loadFromFile(file); }
+    public static String applyServerJson(String json) { return LOADER.applyServerJson(json); }
+    public static void restoreLocal() { LOADER.restoreLocal(); }
+    public static void ensureLoaded(Path file) { LOADER.ensureLoaded(file); }
 }

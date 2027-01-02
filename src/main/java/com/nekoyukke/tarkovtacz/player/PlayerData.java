@@ -105,12 +105,6 @@ public final class PlayerData {
     }
     public static boolean has(Player player, EquipSlot slot) { return !get(player, slot).isEmpty(); }
 
-    /** Copy of the raw stored stack tag (read-only use: weight scans etc.), or null. */
-    public static CompoundTag peekStoredTag(Player player, EquipSlot slot) {
-        CompoundTag root = root(player, false);
-        if (root == null || !root.contains(slot.key, CompoundTag.TAG_COMPOUND)) return null;
-        return root.getCompound(slot.key).copy();
-    }
 
     /**
      * Store a copy of stack in the slot (EMPTY clears it). Returns false and
@@ -180,13 +174,6 @@ public final class PlayerData {
         return true;
     }
 
-    /** Unequip into an empty hand. Returns false if hand is occupied or slot empty. */
-    public static boolean unequipToHand(Player player, InteractionHand hand, EquipSlot slot) {
-        if (!player.getItemInHand(hand).isEmpty() || !has(player, slot)) return false;
-        player.setItemInHand(hand, clear(player, slot));
-        player.getInventory().setChanged();
-        return true;
-    }
 
     /** Both worn stacks (copies, rig first, empties skipped). For weight/menu scans. */
     public static List<ItemStack> equippedStacks(Player player) {
@@ -200,17 +187,6 @@ public final class PlayerData {
 
     // ---------- GridMenu integration helpers ----------
 
-    /** Equip slot whose worn container carries this menu UUID, or null. */
-    public static EquipSlot findSlotByUuid(Player player, UUID uuid) {
-        if (uuid == null) return null;
-        for (EquipSlot slot : EquipSlot.values()) {
-            ItemStack s = get(player, slot);
-            if (s.getItem() instanceof ContainerItem && s.hasTag()
-                    && s.getTag().hasUUID("tarkovtacz_uuid")
-                    && uuid.equals(s.getTag().getUUID("tarkovtacz_uuid"))) return slot;
-        }
-        return null;
-    }
 
     /**
      * Prepare to open the worn container's grid: reissue its menu UUID (same

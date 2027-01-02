@@ -24,9 +24,9 @@ import java.util.Set;
  * Built-in (non-removable) attachments are not counted: their length is
  * already part of the gun's base footprint.
  *
- * ItemSizes integration (parent): add {@link #cacheKeyPart} to the size
- * cache key for guns, and apply {@link #applyBonus} to the profile/type
- * base size. Config SIZE_OVERRIDES should stay final (no bonus) as the
+ * ItemSizes mixes {@link #cacheKeyPart} into the size cache key for
+ * guns and applies {@link #applyBonus} to the profile/type base size.
+ * Config SIZE_OVERRIDES stays final (no bonus) as the
  * explicit escape hatch. A gun already placed in a grid that grows via a
  * config change is handled by GridMenu.sanitize -> GridMath.repair
  * (relocate, else eject to inventory/drop; never trapped or lost), but
@@ -103,24 +103,15 @@ public final class AttachmentSizes {
         return new int[]{w, base[1]};
     }
 
-    // ---------- current table (override > config > default) ----------
+    // ---------- current table (config > default) ----------
 
     private record Parsed(List<String> lines, Map<String, Integer> table, int fingerprint) {}
-    private static volatile List<String> overrideLines;
     private static volatile Parsed cached;
 
-    /** Test/manual override of the bonus table; null restores config/default. */
-    public static void setTableOverride(List<String> lines) {
-        overrideLines = lines == null ? null : List.copyOf(lines);
-        cached = null;
-    }
-
     private static Parsed current() {
-        List<String> lines = overrideLines;
-        if (lines == null) {
-            try { lines = List.copyOf(Config.ATTACHMENT_SIZE_BONUS.get()); }
-            catch (RuntimeException e) { lines = DEFAULT_LINES; } // config not loaded yet
-        }
+        List<String> lines;
+        try { lines = List.copyOf(Config.ATTACHMENT_SIZE_BONUS.get()); }
+        catch (RuntimeException e) { lines = DEFAULT_LINES; } // config not loaded yet
         Parsed p = cached;
         if (p == null || !p.lines().equals(lines)) {
             p = new Parsed(lines, parseBonusTable(lines), lines.hashCode());
@@ -128,8 +119,6 @@ public final class AttachmentSizes {
         }
         return p;
     }
-    /** The table currently in effect (unmodifiable view semantics: do not mutate). */
-    public static Map<String, Integer> currentTable() { return current().table(); }
     public static int bonusFor(AttachmentType type, String attachmentId) {
         return bonusFor(type, attachmentId, current().table());
     }

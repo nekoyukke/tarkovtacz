@@ -5,7 +5,9 @@ The generated JSON is the shipped default; at runtime it is copied to
 config/tarkovtacz/ammo_types.json where users can edit it freely.
 Ammo types are defined directly under each caliber (no variant layer).
 Production cost = the caliber base cost (TaCZ existing ammo recipe values
-in CALIBERS) scaled by cost tier; see cost_for() mirrored in AmmoTypes.java.
+in CALIBERS) scaled by cost tier; see cost_for(). (The runtime cost
+calculation was removed in v1.7.1; baseCost/costTier in the JSON remain
+as the generation spec for these static recipes.)
 Workbench recipes are static datapack files, so they only cover these defaults.
 """
 import json, os, shutil
@@ -213,7 +215,7 @@ def velocity(cal, vid, flags):
     if "subsonic" in flags: return 300
     return CAL_VEL.get(cal, 800)
 def cost_for(base_count, base_mats, t):
-    """Mirror of AmmoTypes.costFor: base recipe scaled by tier."""
+    """Base recipe scaled by tier (generation spec; no runtime mirror)."""
     mats = [{"item":{"tag":tag},"count":cnt} for tag,cnt in base_mats]
     if t>=3: mats.append({"item":{"tag":"forge:nuggets/iron"},"count":t*2})
     if t>=4: mats.append({"item":{"tag":"forge:ingots/iron"},"count":t-2})
@@ -310,14 +312,45 @@ def main():
                  "qsz92":"minecraft:sugar","mp443":"minecraft:paper","fn57":"minecraft:feather",
                  "ucp":"minecraft:string","ash12":"minecraft:iron_block","vks":"minecraft:gold_block",
                  "ak50":"minecraft:diamond_block","qbz95":"minecraft:bamboo","sr2":"minecraft:kelp",
-                 "sv99":"minecraft:stick","vpo101":"minecraft:oak_log"}
+                 "sv99":"minecraft:stick","vpo101":"minecraft:oak_log","rsh12":"minecraft:obsidian"}
     fam_cap = {"glock":17,"m1911":7,"usp":12,"deagle":7,"svd":10,"sr25":20,"scarh":20,"fal":20,"g3":20,"vss":20,"p90":50,"vector":33,
-               "qsz92":20,"mp443":17,"fn57":20,"ucp":20,"ash12":20,"vks":5,"ak50":10,"qbz95":30,"sr2":30,"sv99":10,"vpo101":10}
+               "qsz92":20,"mp443":17,"fn57":20,"ucp":20,"ash12":20,"vks":5,"ak50":10,"qbz95":30,"sr2":30,"sv99":10,"vpo101":10,"rsh12":5}
+    # Extended capacities on the workbench too (v1.7.1): every named
+    # capacity above the standard one, up to the family cap (mirror of
+    # FamilyTable.defaultCap), at base materials + the same upgrade
+    # surcharge scaled by capacity: iron-equivalent cap//5 (blocks +
+    # ingots), 100 = netherite scrap + iron. Strictly increasing in
+    # cap so two capacities of one family never share ingredients
+    # (glock 19/21/33, ak545 45/60/95). The
+    # crafting upgrade stays: it preserves family/condition of an
+    # existing empty magazine, which a static workbench result cannot.
+    fam_max = {"glock":33,"m1911":33,"usp":33,"deagle":33,"qsz92":33,"mp443":33,
+               "fn57":33,"ucp":33,"p90":50,"mp5":50,"ump":50,"vector":50,"mp7":50,
+               "mp9":50,"pp2000":50,"sr2":50,"qbz95":75,"vks":20,"ak50":20,"rsh12":20,
+               "stanag":100,"ak762":100,"ak545":100,"ak556":100,"g36":100,"aug":100,
+               "famas":100,"tavor":100}
+    def upgrade_surcharge(cap):
+        if cap >= 100:
+            return [("minecraft:netherite_scrap",1),("forge:ingots/iron",1)]
+        iron = max(1, cap // 5)
+        out = []
+        if iron // 9: out.append(("minecraft:iron_block", iron // 9))
+        if iron % 9: out.append(("forge:ingots/iron", iron % 9))
+        return out
+    names_path = os.path.join(root,"src/main/resources/assets/tarkovtacz/magazine_names_default.json")
+    with open(names_path) as f: mag_names = json.load(f)["families"]
     for fam,extra in fam_extra.items():
         cap = fam_cap.get(fam,30)
+        base_mats = [("forge:ingots/iron",2),("forge:ingots/copper",1),(extra,1)]
         custom(f"magazine_{fam}","tarkovtacz:magazine",1,
                "{tarkovtacz:{family:\"%s\",capacity:%d,condition:100.0,checked:1b}}"%(fam,cap),
-               [("forge:ingots/iron",2),("forge:ingots/copper",1),(extra,1)])
+               base_mats)
+        named_caps = sorted(int(c) for c in mag_names.get(fam,{}).get("names",{}))
+        for ext_cap in named_caps:
+            if ext_cap <= cap or ext_cap > fam_max.get(fam,30): continue
+            custom(f"magazine_{fam}_{ext_cap}","tarkovtacz:magazine",1,
+                   "{tarkovtacz:{family:\"%s\",capacity:%d,condition:100.0,checked:1b}}"%(fam,ext_cap),
+                   base_mats + upgrade_surcharge(ext_cap))
     custom("blank_magazine","tarkovtacz:blank_magazine",2,"{}",
            [("forge:ingots/iron",7)])
     custom("cleaning_kit","tarkovtacz:cleaning_kit",2,"{}",

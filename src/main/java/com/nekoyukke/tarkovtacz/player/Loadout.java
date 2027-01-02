@@ -20,12 +20,11 @@ import java.util.*;
  *   and disabling the system needs no item migration at all.
  * - Pockets are a small grid stored as placements on a dummy stack in the
  *   player's persistent data (same GridStore format as containers).
- * - The vanilla main inventory (slots 9-35) stays as a migration overflow:
- *   enforcement gradually moves its contents into pockets / worn rig /
- *   worn backpack, but anything that does not fit stays visible in the
- *   loadout screen's overflow section instead of vanishing. Other mods
- *   writing to the vanilla inventory therefore cannot lose items; their
- *   items are simply re-filed on the next enforcement tick.
+ * - The vanilla main inventory (slots 9-35) is internal staging only
+ *   (never shown): sorting re-files its contents into pockets / worn
+ *   rig / worn backpack / fitting hotbar slots / stash / mail, and
+ *   anything that fits nowhere stays put instead of vanishing. Other
+ *   mods writing to the vanilla inventory therefore cannot lose items.
  *
  * Only the basic rules live here (slot indices, lookup order, safety
  * clamps); which gun types count as primary/sidearm and the pocket
@@ -157,7 +156,6 @@ public final class Loadout {
         return List.of(ShiftDest.POCKETS, ShiftDest.RIG, ShiftDest.BACKPACK,
             ShiftDest.HOTBAR, ShiftDest.STASH, ShiftDest.MAIL);
     }
-    public static boolean isQuickSlot(int invSlot) { return invSlot >= QUICK_FIRST && invSlot <= QUICK_LAST; }
 
     /** May this stack sit in this vanilla inventory slot (0-35) under the
      *  weapon/quick rules? Main inventory (9-35, migration overflow) is

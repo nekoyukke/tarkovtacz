@@ -327,16 +327,28 @@ public final class Client {
         java.util.List<ItemStack> pockets = new java.util.ArrayList<>(player.getInventory().items);
         pockets.add(player.getOffhandItem());
         java.util.List<ItemStack> magScan = new java.util.ArrayList<>(pockets);
-        if (Net.clientPockets != null && !Net.clientPockets.isEmpty())
+        // Mirror the server's gates exactly (v1.7.1 tightening): pockets
+        // only while the overhaul is on, carried containers only when
+        // they are rig/backpack kinds (a SICC case in hand is not a
+        // search source server-side), worn containers only in their
+        // matching equip slot, secure pouch never.
+        if (com.nekoyukke.tarkovtacz.player.Loadout.overhaulEnabled()
+                && Net.clientPockets != null && !Net.clientPockets.isEmpty())
             for (var pl : GridStore.load(Net.clientPockets)) magScan.add(pl.stack);
         if (scope.includesCarried())
             for (ItemStack s : pockets)
-                if (s.getItem() instanceof com.nekoyukke.tarkovtacz.item.ContainerItem ci && !ci.secure)
+                if (com.nekoyukke.tarkovtacz.player.PlayerData.slotOf(s) != null)
                     for (var pl : GridStore.load(s)) magScan.add(pl.stack);
-        if (scope.includesEquipped())
-            for (ItemStack worn : new ItemStack[]{Net.clientEquippedRig, Net.clientEquippedBackpack})
-                if (worn != null && worn.getItem() instanceof com.nekoyukke.tarkovtacz.item.ContainerItem)
-                    for (var pl : GridStore.load(worn)) magScan.add(pl.stack);
+        if (scope.includesEquipped()) {
+            ItemStack[] wornBoth = {Net.clientEquippedRig, Net.clientEquippedBackpack};
+            com.nekoyukke.tarkovtacz.player.PlayerData.EquipSlot[] slots = {
+                com.nekoyukke.tarkovtacz.player.PlayerData.EquipSlot.RIG,
+                com.nekoyukke.tarkovtacz.player.PlayerData.EquipSlot.BACKPACK};
+            for (int i = 0; i < wornBoth.length; i++)
+                if (wornBoth[i] != null
+                        && com.nekoyukke.tarkovtacz.player.PlayerData.slotOf(wornBoth[i]) == slots[i])
+                    for (var pl : GridStore.load(wornBoth[i])) magScan.add(pl.stack);
+        }
         for (ItemStack s : pockets) {
             var a = com.tacz.guns.api.item.IAmmo.getIAmmoOrNull(s);
             if (a != null && a.isAmmoOfGun(gun, s)) hasLoose = true;
@@ -344,9 +356,9 @@ public final class Client {
                     && box.getAmmoCount(s) > 0 && box.isAmmoBoxOfGun(gun, s)) hasLoose = true;
         }
         for (ItemStack s : magScan) {
-            if (s.getItem() instanceof com.nekoyukke.tarkovtacz.item.MagazineItem
-                    && !GunState.queue(s).isEmpty()
-                    && FamilyTable.fits(GunState.magFamily(s), GunState.magAmmoId(s), false, prof.family, caliber))
+            // Same scoring as the server (capacity cap, every round's
+            // caliber, family fit), not just family + non-empty.
+            if (MagSearch.score(s, prof, caliber, false) >= 0)
                 hasMag = true;
             var a = com.tacz.guns.api.item.IAmmo.getIAmmoOrNull(s);
             if (a != null && a.isAmmoOfGun(gun, s)) hasStoredLoose = true;
@@ -386,24 +398,14 @@ public final class Client {
             g.fill(x0, y0, x0 + imageWidth, y0 + imageHeight, 0xE0101418);
             // title/inventory labels are drawn by renderLabels; drawing
             // them here too double-rendered the title.
-            // grid cells
-            for (int y = 0; y < menu.rows; y++) for (int x = 0; x < menu.cols; x++) {
-                int cx = x0 + GridMenu.GRID_X + x * GridMenu.CELL, cy = y0 + GridMenu.GRID_Y + y * GridMenu.CELL;
-                g.fill(cx, cy, cx + 17, cy + 17, 0xFF1C242C);
-                g.renderOutline(cx, cy, 17, 17, 0xFF3A4652);
-            }
+            GridRender.cells(g, x0 + GridMenu.GRID_X, y0 + GridMenu.GRID_Y,
+                menu.cols, menu.rows);
             ItemStack container = menu.containerStack();
             List<GridStore.Placement> placements = GridStore.load(container);
             cachedPlacements = placements;
-            for (GridStore.Placement p : placements) {
-                int[] s = ItemSizes.sizeOf(p.stack);
-                GridMath.Rect r = GridMath.rect(p.x, p.y, s[0], s[1], p.rotated);
-                int cx = x0 + GridMenu.GRID_X + r.x() * GridMenu.CELL, cy = y0 + GridMenu.GRID_Y + r.y() * GridMenu.CELL;
-                g.fill(cx, cy, cx + r.w() * GridMenu.CELL - 1, cy + r.h() * GridMenu.CELL - 1, 0xFF2A3644);
-                g.renderOutline(cx, cy, r.w() * GridMenu.CELL - 1, r.h() * GridMenu.CELL - 1, 0xFF8AA0B4);
-                g.renderItem(p.stack, cx + (r.w() * GridMenu.CELL - 16) / 2, cy + (r.h() * GridMenu.CELL - 16) / 2);
-                g.renderItemDecorations(font, p.stack, cx + (r.w() * GridMenu.CELL - 16) / 2, cy + (r.h() * GridMenu.CELL - 16) / 2);
-            }
+            for (GridStore.Placement p : placements)
+                GridRender.placement(g, font, x0 + GridMenu.GRID_X,
+                    y0 + GridMenu.GRID_Y, p);
             // carried footprint highlight
             ItemStack carried = menu.getCarried();
             int[] cell = cellAt(mouseX, mouseY);
@@ -412,17 +414,14 @@ public final class Client {
                 GridMath.Rect cand = GridMath.rect(cell[0], cell[1], s[0], s[1], rotated);
                 boolean ok = GridMath.canPlace(menu.cols, menu.rows, GridStore.rects(placements), cand, -1)
                     && Nesting.canPlaceInGrid(Nesting.kindOfContainer(container), carried, Nesting.siccEnabled());
-                int cx = x0 + GridMenu.GRID_X + cand.x() * GridMenu.CELL, cy = y0 + GridMenu.GRID_Y + cand.y() * GridMenu.CELL;
-                g.fill(cx, cy, cx + cand.w() * GridMenu.CELL - 1, cy + cand.h() * GridMenu.CELL - 1, ok ? 0x5533CC66 : 0x55CC3333);
+                GridRender.highlight(g, x0 + GridMenu.GRID_X, y0 + GridMenu.GRID_Y, cand, ok);
             }
             // player slot backgrounds
             for (var slot : menu.slots) g.fill(x0 + slot.x - 1, y0 + slot.y - 1, x0 + slot.x + 17, y0 + slot.y + 17, 0xFF1C242C);
         }
         private int[] cellAt(double mouseX, double mouseY) {
-            // floor, not truncation: clicks just left/above the grid must not map to cell 0
-            int gx = (int) Math.floor((mouseX - leftPos - GridMenu.GRID_X) / GridMenu.CELL);
-            int gy = (int) Math.floor((mouseY - topPos - GridMenu.GRID_Y) / GridMenu.CELL);
-            return gx >= 0 && gy >= 0 && gx < menu.cols && gy < menu.rows ? new int[]{gx, gy} : null;
+            return GridRender.cellAt(leftPos + GridMenu.GRID_X,
+                topPos + GridMenu.GRID_Y, menu.cols, menu.rows, mouseX, mouseY);
         }
         @Override public boolean mouseClicked(double mouseX, double mouseY, int button) {
             int[] cell = cellAt(mouseX, mouseY);
@@ -441,13 +440,10 @@ public final class Client {
             super.render(g, mouseX, mouseY, partial);
             int[] cell = cellAt(mouseX, mouseY);
             if (cell != null && menu.getCarried().isEmpty()) {
-                for (GridStore.Placement p : cachedPlacements) {
-                    if (p.isRaw()) continue; // unknown item: preserved cell, no tooltip
-                    int[] s = ItemSizes.sizeOf(p.stack);
-                    if (GridMath.rect(p.x, p.y, s[0], s[1], p.rotated).contains(cell[0], cell[1])) {
-                        g.renderTooltip(font, p.stack, mouseX, mouseY); break;
-                    }
-                }
+                // unknown item: preserved cell, no tooltip (raw skipped)
+                GridStore.Placement hovered =
+                    GridRender.placementAt(cachedPlacements, cell[0], cell[1]);
+                if (hovered != null) g.renderTooltip(font, hovered.stack, mouseX, mouseY);
             } else renderTooltip(g, mouseX, mouseY);
         }
     }

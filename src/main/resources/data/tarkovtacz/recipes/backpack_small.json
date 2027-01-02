@@ -1,1 +1,19 @@
-{"type": "minecraft:crafting_shaped", "pattern": ["LLL", "LSL", "LLL"], "key": {"L": {"item": "minecraft:leather"}, "S": {"item": "minecraft:string"}}, "result": {"item": "tarkovtacz:backpack_small"}}
+{
+ "type": "minecraft:crafting_shaped",
+ "pattern": [
+  "CLL",
+  "LLL",
+  "L  "
+ ],
+ "key": {
+  "C": {
+   "item": "minecraft:chest"
+  },
+  "L": {
+   "item": "minecraft:leather"
+  }
+ },
+ "result": {
+  "item": "tarkovtacz:backpack_small"
+ }
+}

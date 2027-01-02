@@ -29,36 +29,52 @@ public final class MagazineNames {
     private record Table(String fallbackFormat, Map<String, FamilyNames> families) {}
 
     private static final Table EMPTY = new Table(null, Map.of());
-    private static volatile Table table = EMPTY;
-    private static volatile String sourceJson = null;
-    private static volatile Path configFile = null;
-    // Local (own config) table, kept so a server-synced table does not
-    // leak into singleplayer after disconnecting (same pattern as AmmoTypes).
-    private static volatile Table localTable = null;
-    private static volatile String localJson = null;
-    private static volatile boolean serverApplied = false;
 
     /** Safety caps only (basic rules), not content: sync payload and abuse. */
     public static final int MAX_JSON_BYTES = 240_000;
+    // Load / server-sync / restore lifecycle shared with item_sizes.json
+    // (JsonTableLoader); a broken config degrades to fallback names.
+    private static final com.nekoyukke.tarkovtacz.JsonTableLoader<Table> LOADER =
+        new com.nekoyukke.tarkovtacz.JsonTableLoader<>("magazine_names.json",
+            "fallback names used", MAX_JSON_BYTES, EMPTY,
+            MagazineNames::parseTable, MagazineNames::defaultJson, null);
+    private static Table table() { return LOADER.table(); }
     private static final int MAX_FAMILIES = 512;
     private static final int MAX_NAMES_PER_FAMILY = 128;
     private static final int MAX_TEXT_LENGTH = 128;
 
-    public static String sourceJson() { return sourceJson; }
-    public static Path configFile() { return configFile; }
-    public static int familyCount() { return table.families().size(); }
+    public static String sourceJson() { return LOADER.sourceJson(); }
+    public static Path configFile() { return LOADER.configFile(); }
+    public static int familyCount() { return table().families().size(); }
+    /** Family ids in the active table, sorted (creative tab source:
+     *  the tab lists exactly the families/capacities the config names,
+     *  so editing magazine_names.json edits the tab too). */
+    public static List<String> families() {
+        List<String> out = new ArrayList<>(table().families().keySet());
+        Collections.sort(out);
+        return out;
+    }
+    /** Named capacities for a family, ascending. */
+    public static List<Integer> capacities(String family) {
+        FamilyNames entry = table().families().get(
+            family == null ? "" : family.trim().toLowerCase(Locale.ROOT));
+        if (entry == null) return List.of();
+        List<Integer> out = new ArrayList<>(entry.names().keySet());
+        Collections.sort(out);
+        return out;
+    }
 
     /** Display name for a magazine. Never includes the loaded count. */
     public static String nameFor(String family, int capacity) {
         String fam = family == null ? "" : family.trim().toLowerCase(Locale.ROOT);
         int cap = Math.max(0, capacity);
-        FamilyNames entry = table.families().get(fam);
+        FamilyNames entry = table().families().get(fam);
         if (entry != null) {
             String exact = entry.names().get(cap);
             if (exact != null && !exact.isBlank()) return exact;
         }
         String label = labelFor(fam);
-        String format = table.fallbackFormat();
+        String format = table().fallbackFormat();
         if (format == null || format.isBlank())
             return label + " " + cap; // broken/absent config: plain safe fallback
         return format.replace("{label}", label)
@@ -70,7 +86,7 @@ public final class MagazineNames {
      *  their raw id (generic_556x45 -> 556x45) rather than a made-up name. */
     public static String labelFor(String family) {
         String fam = family == null ? "" : family.trim().toLowerCase(Locale.ROOT);
-        FamilyNames entry = table.families().get(fam);
+        FamilyNames entry = table().families().get(fam);
         if (entry != null && entry.label() != null && !entry.label().isBlank())
             return entry.label();
         if (fam.startsWith("generic_")) return fam.substring("generic_".length());
@@ -79,11 +95,9 @@ public final class MagazineNames {
 
     // ---------- loading ----------
     public static String defaultJson() {
-        try (InputStream in = MagazineNames.class.getResourceAsStream(
-                "/assets/tarkovtacz/magazine_names_default.json")) {
-            if (in != null) return new String(in.readAllBytes(), StandardCharsets.UTF_8);
-        } catch (IOException ignored) {}
-        return "{\"version\":1,\"families\":{}}";
+        return com.nekoyukke.tarkovtacz.JsonTableLoader.bundledDefault(
+            MagazineNames.class, "/assets/tarkovtacz/magazine_names_default.json",
+            "{\"version\":1,\"families\":{}}");
     }
 
     /** Parse + validate. Throws IllegalArgumentException on bad input.
@@ -132,70 +146,12 @@ public final class MagazineNames {
         return s.length() > MAX_TEXT_LENGTH ? s.substring(0, MAX_TEXT_LENGTH) : s;
     }
 
-    /** Replace the active table from JSON. On error the table degrades to
-     *  the plain fallback (never a stale or half-parsed table) and the
-     *  error message is returned. */
-    public static synchronized String replaceFromJson(String json) {
-        if (json == null || json.getBytes(StandardCharsets.UTF_8).length > MAX_JSON_BYTES) {
-            table = EMPTY; sourceJson = null;
-            return "magazine_names.json too large (max " + MAX_JSON_BYTES + " bytes); fallback names used";
-        }
-        try {
-            table = parseTable(json);
-            sourceJson = json;
-            return null;
-        } catch (IllegalArgumentException | StackOverflowError e) {
-            table = EMPTY; sourceJson = null;
-            return "invalid magazine_names.json; fallback names used";
-        }
-    }
-
-    /** Load (writing the bundled default first if absent). Returns error or null. */
-    public static synchronized String loadFromFile(Path file) {
-        configFile = file;
-        try {
-            if (!Files.exists(file)) {
-                Files.createDirectories(file.getParent());
-                Files.writeString(file, defaultJson());
-            }
-            if (Files.size(file) > MAX_JSON_BYTES) {
-                String err = replaceFromJson(null);
-                localTable = table; localJson = sourceJson; serverApplied = false;
-                return err;
-            }
-            String err = replaceFromJson(Files.readString(file));
-            localTable = table; localJson = sourceJson; serverApplied = false;
-            return err;
-        } catch (IOException e) {
-            table = EMPTY; sourceJson = null;
-            localTable = table; localJson = null; serverApplied = false;
-            return "cannot read " + file + ": " + e.getMessage() + "; fallback names used";
-        }
-    }
-
-    /** Apply a server-synced table on the client, remembering the local one. */
-    public static synchronized String applyServerJson(String json) {
-        if (!serverApplied) { localTable = table; localJson = sourceJson; }
-        String err = replaceFromJson(json);
-        serverApplied = true;
-        return err;
-    }
-
-    /** Restore local names after disconnecting from a server. */
-    public static synchronized void restoreLocal() {
-        if (!serverApplied) return;
-        serverApplied = false;
-        if (localTable != null) {
-            table = localTable; sourceJson = localJson;
-        } else if (configFile != null) {
-            loadFromFile(configFile);
-        }
-    }
-
-    /** Ensure a table exists even if the config file was broken at first load.
-     *  A broken user config stays broken (fallback names) by design: silently
-     *  restoring defaults would hide the user's edit error. */
-    public static synchronized void ensureLoaded(Path file) {
-        loadFromFile(file);
-    }
+    public static String replaceFromJson(String json) { return LOADER.replaceFromJson(json); }
+    public static String loadFromFile(Path file) { return LOADER.loadFromFile(file); }
+    public static String applyServerJson(String json) { return LOADER.applyServerJson(json); }
+    public static void restoreLocal() { LOADER.restoreLocal(); }
+    /** Ensure a table exists even if the config file was broken at first
+     *  load. A broken user config stays broken (fallback names) by
+     *  design: silently restoring defaults would hide the edit error. */
+    public static void ensureLoaded(Path file) { LOADER.ensureLoaded(file); }
 }

@@ -1,0 +1,44 @@
+{
+ "conditions": [
+  {
+   "type": "forge:mod_loaded",
+   "modid": "taczexpands"
+  }
+ ],
+ "materials": [
+  {
+   "item": {
+    "tag": "forge:ingots/iron"
+   },
+   "count": 2
+  },
+  {
+   "item": {
+    "tag": "forge:ingots/copper"
+   },
+   "count": 1
+  },
+  {
+   "item": {
+    "item": "minecraft:phantom_membrane"
+   },
+   "count": 1
+  },
+  {
+   "item": {
+    "tag": "forge:ingots/iron"
+   },
+   "count": 8
+  }
+ ],
+ "result": {
+  "type": "custom",
+  "group": "tacz:ammo",
+  "item": {
+   "item": "tarkovtacz:magazine",
+   "count": 1,
+   "nbt": "{tarkovtacz:{family:\"mp7\",capacity:40,condition:100.0,checked:1b}}"
+  }
+ },
+ "type": "tacz:gun_smith_table_crafting"
+}

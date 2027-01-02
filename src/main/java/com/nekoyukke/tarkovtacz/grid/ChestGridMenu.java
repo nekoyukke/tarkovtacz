@@ -27,18 +27,14 @@ import java.util.function.Supplier;
  * Nothing here ever creates or destroys a stack except moving it between
  * container slot / carried / player inventory on the server thread.
  *
- * Integration (parent): register MenuType "chest_grid" with
  * IForgeMenuType.create(ChestGridMenu::new) and set menuTypeSupplier.
  */
 public class ChestGridMenu extends AbstractContainerMenu {
     public static final int CELL = GridMenu.CELL, GRID_X = 8, GRID_Y = 18;
     public static final int STRIP_ROWS = 2, STRIP_LABEL_H = 12;
     public static final int MAX_ROWS = 6, MIN_ROWS = 3; // taller grids overflow the screen; excess goes to the paged strip
-    /** TODO(parent): set once at registration, e.g.
-     *  ChestGridMenu.menuTypeSupplier = CHEST_MENU::get; (evaluated per menu,
-     *  after registries freeze). Null only so this file compiles pre-wiring;
-     *  opening a menu with a null type throws in getType(), so wiring is
-     *  mandatory before first open. */
+    /** Set once at registration (TarkovTacz constructor); evaluated per
+     *  menu, after registries freeze. */
     public static volatile Supplier<MenuType<ChestGridMenu>> menuTypeSupplier;
 
     public final int cols, rows, containerSize;
@@ -434,13 +430,6 @@ public class ChestGridMenu extends AbstractContainerMenu {
         validateContents();
         searchTicks = 0;
         searchProgressPermille = isFullySearched() ? 1000 : 0;
-    }
-    /** Reveal the next unsearched item immediately. @return slot or -1. */
-    public int revealNext() {
-        validateContents();
-        int next = nextUnrevealed(revealed, present());
-        if (next >= 0) markRevealed(next);
-        return next;
     }
     /**
      * Advance searching by one server tick. Parent calls this every tick for

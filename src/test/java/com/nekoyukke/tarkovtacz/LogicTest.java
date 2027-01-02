@@ -1,6 +1,5 @@
 package com.nekoyukke.tarkovtacz;
 
-import com.nekoyukke.tarkovtacz.client.MagazineRenderMath;
 import com.nekoyukke.tarkovtacz.grid.*;
 import com.nekoyukke.tarkovtacz.health.BodyHealth;
 import com.nekoyukke.tarkovtacz.weight.Weights;
@@ -76,10 +75,10 @@ class LogicTest {
         assertEquals("pack:762x39", GunState.Round.decode("pack:762x39|hp").ammoId());
     }
     @Test void jamChanceOrdering() {
-        double good = JamMath.chance(0.0002, 0.02, 0.01, 100, 0, 100, AmmoType.FMJ, 30, 1);
-        double worn = JamMath.chance(0.0002, 0.02, 0.01, 20, 80, 30, AmmoType.HP, 60, 1);
-        double sub = JamMath.chance(0.0002, 0.02, 0.01, 50, 0, 100, AmmoType.SUBSONIC, 30, 1);
-        double fmj = JamMath.chance(0.0002, 0.02, 0.01, 50, 0, 100, AmmoType.FMJ, 30, 1);
+        double good = JamMath.chance(0.0002, 0.02, 0.01, 100, 0, 100, 1.0, 30, 1);
+        double worn = JamMath.chance(0.0002, 0.02, 0.01, 20, 80, 30, 1.3, 60, 1);
+        double sub = JamMath.chance(0.0002, 0.02, 0.01, 50, 0, 100, 0.6, 30, 1);
+        double fmj = JamMath.chance(0.0002, 0.02, 0.01, 50, 0, 100, 1.0, 30, 1);
         assertTrue(good < 0.001);
         assertTrue(worn > good * 10);
         assertTrue(sub < fmj);
@@ -227,12 +226,6 @@ class LogicTest {
         assertTrue(AmmoTypes.penFactor(5, 60, 8, 0.05) >= 0.05);
         assertTrue(AmmoTypes.penFactor(80, 20, 8, 0.05) > 0.95);
     }
-    @Test void productionCountByTier() {
-        assertEquals(45, AmmoTypes.productionCount(45, 1));
-        assertTrue(AmmoTypes.productionCount(45, 5) < AmmoTypes.productionCount(45, 3));
-        assertTrue(AmmoTypes.productionCount(45, 3) < AmmoTypes.productionCount(45, 1));
-        assertEquals(1, AmmoTypes.productionCount(3, 5));
-    }
 
     @Test void familyRegressions110() {
         assertEquals("sr25", FamilyTable.estimate("mdr", "tacz:308").family());
@@ -335,33 +328,6 @@ class LogicTest {
     }
 
     // ---------- v1.2.0: cost from base recipe, velocity, glow, migration ----------
-    @Test void costFromBaseRecipeScaledByTier() {
-        loadDefaults();
-        // 5.56 base = TaCZ existing recipe: 15 copper + 3 gunpowder -> 45
-        var base = AmmoTypes.baseCostFor("tacz:556x45");
-        assertEquals(45, base.count());
-        assertEquals(15, base.materials().get(0).count());
-        var m855 = AmmoTypes.resolve("tacz:556x45", "m855", AmmoType.FMJ);
-        var m995 = AmmoTypes.resolve("tacz:556x45", "m995", AmmoType.AP);
-        var cost855 = AmmoTypes.costFor(m855);
-        var cost995 = AmmoTypes.costFor(m995);
-        assertEquals(AmmoTypes.productionCount(45, m855.costTier()), cost855.count());
-        assertTrue(cost995.count() < cost855.count()); // higher tier: fewer rounds
-        assertTrue(cost995.materials().size() > cost855.materials().size()); // + penetrator materials
-        assertTrue(cost995.materials().stream().anyMatch(m -> m.id().equals("forge:ingots/iron")));
-        assertTrue(cost995.count() < 64); // one high-tier batch is below a full stack
-        // unknown caliber: default base cost fallback
-        assertEquals(AmmoTypes.DEFAULT_BASE_COST, AmmoTypes.baseCostFor("pack:weirdcal"));
-        // config baseCost override is honored
-        String custom = "{\"calibers\":{\"556x45\":{\"label\":\"5.56\","
-            + "\"baseCost\":{\"count\":10,\"materials\":[{\"item\":\"minecraft:iron_ingot\",\"count\":1}]},"
-            + "\"types\":[{\"id\":\"x\",\"name\":\"X\",\"penetration\":30,\"damage\":1,\"type\":\"fmj\",\"costTier\":1}]}}}";
-        assertNull(AmmoTypes.replaceFromJson(custom));
-        assertEquals(10, AmmoTypes.baseCostFor("tacz:556x45").count());
-        assertEquals("minecraft:iron_ingot", AmmoTypes.baseCostFor("tacz:556x45").materials().get(0).id());
-        assertFalse(AmmoTypes.baseCostFor("tacz:556x45").materials().get(0).tag());
-        loadDefaults();
-    }
     @Test void legacyVariantsJsonMigrates() {
         // old ammo_variants.json format parses and re-serializes to calibers format
         String legacy = "{\"version\":1,\"variants\":[{\"caliber\":\"556x45\",\"caliberLabel\":\"5.56x45mm\","
@@ -1051,55 +1017,6 @@ class LogicTest {
         assertEquals(1.0, body.limbSpeedMultiplier(), 1e-9);
     }
 
-    @Test void magazineRenderShapeByFamilyAndCapacity() {
-        var stanag30 = MagazineRenderMath.shape("stanag", 30, false);
-        var stanag60 = MagazineRenderMath.shape("stanag", 60, false);
-        var drum100 = MagazineRenderMath.shape("stanag", 100, false);
-        var glock17 = MagazineRenderMath.shape("glock", 17, false);
-        var ak30 = MagazineRenderMath.shape("ak762", 30, false);
-        assertTrue(stanag60.length() > stanag30.length());
-        assertTrue(drum100.drum() && drum100.width() > stanag30.width() && drum100.depth() > stanag30.depth());
-        assertTrue(glock17.pistol() && glock17.width() < stanag30.width() && glock17.curve() < stanag30.curve());
-        assertTrue(ak30.curve() > stanag30.curve());
-        assertTrue(MagazineRenderMath.shape("p90", 50, false).width() > stanag30.width());
-        assertNotEquals(stanag30.bodyColor(), MagazineRenderMath.shape("", 30, true).bodyColor());
-    }
-    @Test void magazineSpineAndDetailColors() {
-        var stanag = MagazineRenderMath.shape("stanag", 30, false);
-        var ak = MagazineRenderMath.shape("ak545", 30, false);
-        // STANAG: straight upper half, curve only below; AK curves from top.
-        assertEquals(0.0, MagazineRenderMath.spineOffset(
-            stanag.curve(), stanag.straightFraction(), 0.3), 1e-9);
-        assertTrue(MagazineRenderMath.spineOffset(ak.curve(), ak.straightFraction(), 0.3) > 0.02);
-        assertEquals(stanag.curve(), MagazineRenderMath.spineOffset(
-            stanag.curve(), stanag.straightFraction(), 1.0), 1e-9);
-        assertEquals(0.0, MagazineRenderMath.spineAngleDeg(
-            stanag.curve(), stanag.straightFraction(), 0.7, 0.2), 1e-9);
-        // Capacity band separates standard / 40 / 60 / drum.
-        int band30 = stanag.baseStripeColor();
-        int band40 = MagazineRenderMath.shape("stanag", 40, false).baseStripeColor();
-        int band60 = MagazineRenderMath.shape("stanag", 60, false).baseStripeColor();
-        int band100 = MagazineRenderMath.shape("stanag", 100, false).baseStripeColor();
-        assertNotEquals(band30, band40);
-        assertNotEquals(band40, band60);
-        assertNotEquals(band60, band100);
-        // Lacquered-steel AK case vs brass STANAG case; follower styles.
-        assertNotEquals(ak.caseColor(), stanag.caseColor());
-        assertNotEquals(ak.followerColor(), stanag.followerColor());
-        assertTrue(MagazineRenderMath.shape("g36", 30, false).window());
-        assertFalse(stanag.window());
-    }
-    @Test void magazineWitnessStripRespectsCheck() {
-        assertEquals(0.0, MagazineRenderMath.indicatorFraction(0, 30, false), 1e-9);
-        assertEquals(10.0 / 30.0, MagazineRenderMath.indicatorFraction(10, 30, true), 1e-9);
-        // unchecked: same coarse buckets as tooltip/HUD, no exact leak
-        assertEquals(1.0 / 3.0, MagazineRenderMath.indicatorFraction(1, 30, false), 1e-9);
-        assertEquals(1.0 / 3.0, MagazineRenderMath.indicatorFraction(10, 30, false), 1e-9);
-        assertEquals(0.5, MagazineRenderMath.indicatorFraction(11, 30, false), 1e-9);
-        assertEquals(2.0 / 3.0, MagazineRenderMath.indicatorFraction(25, 30, false), 1e-9);
-        assertEquals(1.0, MagazineRenderMath.indicatorFraction(30, 30, false), 1e-9);
-        assertEquals(1.0, MagazineRenderMath.indicatorFraction(999, 30, true), 1e-9);
-    }
 
     @Test void magazineNamesFromConfigDefault() {
         assertNull(MagazineNames.replaceFromJson(MagazineNames.defaultJson()));
@@ -1655,5 +1572,41 @@ class LogicTest {
         assertEquals(LoadoutMenu.TAB_GEAR, LoadoutMenu.defaultTab(true, true, true));
         assertEquals(LoadoutMenu.TAB_STASH, LoadoutMenu.defaultTab(false, true, true));
         assertEquals(LoadoutMenu.TAB_MAIL, LoadoutMenu.defaultTab(false, false, true));
+    }
+
+    // ---------- v1.7.1 ----------
+    @Test void magazineNamesFamiliesAndCapacitiesForTab() {
+        assertNull(MagazineNames.replaceFromJson(MagazineNames.defaultJson()));
+        // creative tab source: exactly the config families/capacities
+        assertEquals(37, MagazineNames.families().size());
+        assertTrue(MagazineNames.families().contains("rsh12"));
+        assertEquals(java.util.List.of(10, 20, 30, 45, 60, 95),
+            MagazineNames.capacities("ak545"));
+        assertTrue(MagazineNames.capacities("no_such_family").isEmpty());
+        // broken config: tab source empties instead of crashing
+        assertNotNull(MagazineNames.replaceFromJson("{broken"));
+        assertTrue(MagazineNames.families().isEmpty());
+        assertNull(MagazineNames.replaceFromJson(MagazineNames.defaultJson()));
+    }
+    @Test void baseCostSurvivesAsGenerationSpec() {
+        // runtime cost calculation is gone, but baseCost/costTier stay in
+        // the JSON as the recipe-generation spec and round-trip intact
+        assertNull(AmmoTypes.replaceFromJson(AmmoTypes.defaultJson()));
+        String json = AmmoTypes.toJson();
+        assertTrue(json.contains("\"baseCost\""));
+        assertTrue(json.contains("\"costTier\""));
+    }
+    @Test void containerCostProportionalToAreaSquared() {
+        // mirror of tools/generate_container_recipes.py: points =
+        // round(area^2 / 128), leather/string 1, chest 4, iron 3,
+        // iron block 27
+        int[][] dims = {{6,3},{8,4},{9,5},{7,5},{10,7},{10,8}};
+        int[] points = {3, 8, 16, 10, 38, 50};
+        for (int i = 0; i < dims.length; i++) {
+            int area = dims[i][0] * dims[i][1];
+            assertEquals(points[i], Math.round(area * area / 128.0));
+        }
+        // strictly increasing with area, superlinearly
+        assertTrue(points[5] > points[3] * 4); // 80 vs 35 cells: >4x cost
     }
 }

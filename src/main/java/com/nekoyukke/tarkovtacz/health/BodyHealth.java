@@ -401,11 +401,6 @@ public final class BodyHealth {
         return true;
     }
 
-    public int stopAllBleeding() {
-        int n = bleedingCount();
-        for (Part p : Part.values()) stopBleeding(p);
-        return n;
-    }
 
     /** Bleeding part to treat first (heaviest, then thorax-first order).
      *  maxLevel 1 = bandage (light only), 2 = tourniquet (heavy only
@@ -478,11 +473,6 @@ public final class BodyHealth {
         return true;
     }
 
-    public int healAllFractures() {
-        int n = 0;
-        for (Part p : Part.values()) if (healFracture(p)) n++;
-        return n;
-    }
 
     /** Splintable fractured part first: legs before arms, blacked skipped. */
     public Part firstFracturedPart() {
@@ -501,7 +491,6 @@ public final class BodyHealth {
         return painkillerTicks;
     }
 
-    public void clearPainkiller() { painkillerTicks = 0; }
 
     /** Count the painkiller down one tick. Returns true while still active after the tick. */
     public boolean tickPainkiller() { return tickPainkiller(1); }
@@ -527,11 +516,6 @@ public final class BodyHealth {
         return Math.max(0.2, mul);
     }
 
-    public boolean isLimping() {
-        return !painkillerActive()
-            && (isFractured(Part.LEG_L) || isFractured(Part.LEG_R)
-                || isBlackedOut(Part.LEG_L) || isBlackedOut(Part.LEG_R));
-    }
 
     /**
      * Aim-sway / handling multiplier (>=1 = worse): fractured arm +50% each,
@@ -685,8 +669,4 @@ public final class BodyHealth {
         persistentData(player).remove(KEY);
     }
 
-    /** True when a body tag is already stored for this player. */
-    public static boolean hasStored(Player player) {
-        return persistentData(player).contains(KEY, Tag.TAG_COMPOUND);
-    }
 }

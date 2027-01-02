@@ -32,10 +32,6 @@ public final class Nesting {
         return stack != null && !stack.isEmpty()
             && stack.getItem() instanceof ContainerItem ci && ci.secure;
     }
-    public static boolean isContainer(ItemStack stack) {
-        return stack != null && !stack.isEmpty()
-            && stack.getItem() instanceof ContainerItem;
-    }
     /** Shulker box (any colour) or bundle, by class or registry path. */
     public static boolean isShulkerOrBundle(ItemStack stack) {
         if (stack == null || stack.isEmpty()) return false;

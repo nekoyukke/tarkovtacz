@@ -30,11 +30,6 @@ public final class GunState {
     }
     // --- ammo type on loose ammo ---
     public static AmmoType ammoTypeOf(ItemStack ammo) { return AmmoType.byId(peek(ammo).getString("ammoType")); }
-    public static void setAmmoType(ItemStack ammo, AmmoType t) {
-        tag(ammo).putString("ammoType", t.id);
-        tag(ammo).remove("ammoTypeId");
-        tag(ammo).remove("variant"); // legacy key
-    }
     /** Stored ammo type id; falls back to the legacy "variant" key (pre-1.2 saves). */
     public static String ammoTypeIdOf(ItemStack ammo) {
         String id = peek(ammo).getString("ammoTypeId");

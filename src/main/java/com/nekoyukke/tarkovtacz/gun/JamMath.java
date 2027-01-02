@@ -9,12 +9,6 @@ public final class JamMath {
         public final int clearTicks; JamType(int t) { clearTicks = t; } }
     public static double chance(double base, double condFactor, double heatFactor,
                                 double condition, double heat, double magCondition,
-                                AmmoType type, int magCapacity, double profileMul) {
-        double jamMul = switch (type) { case SUBSONIC -> 0.6; case HP -> 1.3; case AP -> 1.1; default -> 1.0; };
-        return chance(base, condFactor, heatFactor, condition, heat, magCondition, jamMul, magCapacity, profileMul);
-    }
-    public static double chance(double base, double condFactor, double heatFactor,
-                                double condition, double heat, double magCondition,
                                 double ammoJamMul, int magCapacity, double profileMul) {
         double cond = sanitize(condition, 100);
         double worn = (100 - cond) / 100.0;

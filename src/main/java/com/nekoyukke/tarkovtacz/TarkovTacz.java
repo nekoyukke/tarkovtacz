@@ -73,28 +73,13 @@ public class TarkovTacz {
             out.accept(SECURE_POUCH.get()); out.accept(SICC_CASE.get());
             out.accept(CLEANING_KIT.get()); out.accept(BLANK_MAGAZINE.get());
             out.accept(BANDAGE.get()); out.accept(TOURNIQUET.get()); out.accept(SPLINT.get()); out.accept(PAINKILLER.get()); out.accept(MEDKIT.get()); out.accept(CMS.get());
-            for (String fam : List.of("stanag", "ak762", "ak545", "ak556", "sr25", "scarh", "fal", "g3",
-                    "mp5", "ump", "vector", "mp7", "mp9", "pp2000", "glock", "m1911", "usp", "deagle",
-                    "svd", "vss", "p90", "g36", "aug", "famas", "tavor",
-                    "qsz92", "mp443", "fn57", "ucp", "ash12", "vks", "ak50", "qbz95", "sr2", "sv99", "vpo101")) {
-                for (int cap : new int[]{7, 10, 12, 17, 20, 30, 33, 40, 50, 60, 75, 100}) {
-                    if (cap > FamilyTable.defaultCap(fam)) continue;
-                    // standard capacities per family, plus extended/drum where allowed
-                    boolean standard = switch (fam) {
-                        case "m1911" -> cap == 7;
-                        case "svd", "vks", "sv99", "vpo101", "ak50" -> cap == 10;
-                        case "qsz92", "fn57", "ucp", "ash12" -> cap == 20;
-                        case "mp443" -> cap == 17;
-                        case "qbz95", "sr2" -> cap == 30 || cap == 40;
-                        case "usp" -> cap == 12 || cap == 20;
-                        case "glock", "deagle" -> cap == 17 || cap == 33;
-                        case "sr25", "scarh", "fal", "g3", "vss" -> cap == 20 || cap == 30;
-                        case "p90", "mp5", "ump", "vector", "mp7", "mp9", "pp2000" -> cap == 30 || cap == 40 || cap == 50;
-                        default -> cap == 30 || cap == 40 || cap == 60 || cap == 75 || cap == 100;
-                    };
-                    if (standard) out.accept(makeMagazine(fam, cap));
-                }
-            }
+            // Magazines come from the name table (config): every family
+            // and named capacity magazine_names.json defines, capped at
+            // the family capacity cap. No second hard-coded family list.
+            for (String fam : MagazineNames.families())
+                for (int cap : MagazineNames.capacities(fam))
+                    if (cap <= FamilyTable.defaultCap(fam))
+                        out.accept(makeMagazine(fam, cap));
         }).build());
 
     public TarkovTacz() {
@@ -196,9 +181,6 @@ public class TarkovTacz {
             gun.setBulletInBarrel(gunStack, total > 0);
             gun.setCurrentAmmoCount(gunStack, Math.max(0, total - 1));
         }
-    }
-    public static ItemStack makeAmmo(String ammoId, AmmoType type, int count) {
-        return makeAmmoDef(ammoId, AmmoTypes.representative(ammoId, type), count);
     }
     /** Standard magazine capacity for a gun: gunpacks like Tacz from Tarkov
      *  set base ammo_amount to a short magazine (often 10) and put the real
@@ -308,17 +290,6 @@ public class TarkovTacz {
                 : caliberKey == null || AmmoTypes.canonicalCaliber(id).equals(caliberKey);
         }
         return false;
-    }
-    /** First loose-ammo stack matching ammoId (inventory, offhand, then
-     *  pockets/containers). Snapshot for stored locations: do not shrink
-     *  the returned stack expecting it to persist; use consumeLooseRound. */
-    public static ItemStack findLooseAmmo(Player player, String ammoId) {
-        for (ItemStack s : player.getInventory().items)
-            if (looseMatches(s, ammoId, null)) return s;
-        if (looseMatches(player.getOffhandItem(), ammoId, null)) return player.getOffhandItem();
-        for (ItemStack s : storedStacks(player))
-            if (looseMatches(s, ammoId, null)) return s;
-        return null;
     }
     /** First loose-ammo stack whose parsed caliber matches (named types of
      *  the same caliber mix freely: top-loading). */
@@ -473,7 +444,7 @@ public class TarkovTacz {
         // Keep ammoId on empty: it records the caliber this magazine was
         // packed with (multi-caliber families must not forget it).
         if (GunState.queueSize(mag) == 0) GunState.tag(mag).putBoolean("checked", true);
-        giveOrDrop(player, makeAmmoDef(r.ammoId(), r.def(), 1));
+        Events.giveOrOverflow(player, makeAmmoDef(r.ammoId(), r.def(), 1));
     }
     public static void magCheck(Player player) {
         // Checking takes time (Tarkov-style) and is server-authoritative:

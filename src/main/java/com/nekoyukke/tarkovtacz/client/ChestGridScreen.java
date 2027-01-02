@@ -15,15 +15,6 @@ import java.util.List;
  * Screen for ChestGridMenu: searched items render normally, unsearched ones
  * are dark blocks with "?" (no icon, no tooltip details), overflow items sit
  * in the strip below the grid. Clicks only send intent; the server decides.
- *
- * Integration (parent):
- *  - register screen for the chest_grid MenuType (same reflection pattern as
- *    Client.screens, constructor ChestGridScreen::new);
- *  - wire clickSender to the new Net packet, e.g.
- *      ChestGridScreen.clickSender = (x, y, shift, button) ->
- *          Net.CHANNEL.sendToServer(new Net.ChestClick(x, y, shift, button));
- *    TODO(parent): Net.ChestClick does not exist yet; until wired, clicks
- *    are dropped here instead of referencing a missing class.
  */
 @OnlyIn(Dist.CLIENT)
 public class ChestGridScreen extends AbstractContainerScreen<ChestGridMenu> {
@@ -57,12 +48,8 @@ public class ChestGridScreen extends AbstractContainerScreen<ChestGridMenu> {
         g.fill(barX, barY, barX + barW, barY + 2, 0xFF1C242C);
         int filled = menu.isFullySearched() ? barW : barW * menu.searchProgressPermille() / 1000;
         if (filled > 0) g.fill(barX, barY, barX + filled, barY + 2, 0xFFE8C86A);
-        // Grid cells.
-        for (int y = 0; y < menu.rows; y++) for (int x = 0; x < menu.cols; x++) {
-            int cx = x0 + ChestGridMenu.GRID_X + x * cell, cy = y0 + ChestGridMenu.GRID_Y + y * cell;
-            g.fill(cx, cy, cx + 17, cy + 17, 0xFF1C242C);
-            g.renderOutline(cx, cy, 17, 17, 0xFF3A4652);
-        }
+        GridRender.cells(g, x0 + ChestGridMenu.GRID_X, y0 + ChestGridMenu.GRID_Y,
+            menu.cols, menu.rows);
         List<ChestGridMenu.Placement> placements = menu.placements();
         cachedPlacements = placements;
         int overflowTotal = 0;
@@ -73,14 +60,10 @@ public class ChestGridScreen extends AbstractContainerScreen<ChestGridMenu> {
             int cy = y0 + ChestGridMenu.GRID_Y + r.y() * cell;
             int w = r.w() * cell - 1, h = r.h() * cell - 1;
             if (menu.isRevealed(p.slot())) {
-                ItemStack stack = menu.stackAt(p.slot());
-                g.fill(cx, cy, cx + w, cy + h, 0xFF2A3644);
-                g.renderOutline(cx, cy, w, h, 0xFF8AA0B4);
-                int ix = cx + (w - 16) / 2, iy = cy + (h - 16) / 2;
-                g.renderItem(stack, ix, iy);
-                g.renderItemDecorations(font, stack, ix, iy);
+                GridRender.footprint(g, font, x0 + ChestGridMenu.GRID_X,
+                    y0 + ChestGridMenu.GRID_Y, r, menu.stackAt(p.slot()));
             } else {
-                drawUnknown(g, cx, cy, w, h);
+                GridRender.unknown(g, font, cx, cy, w, h);
             }
         }
         // Overflow strip.
@@ -110,7 +93,7 @@ public class ChestGridScreen extends AbstractContainerScreen<ChestGridMenu> {
                 g.renderItem(stack, cx, cy);
                 g.renderItemDecorations(font, stack, cx, cy);
             } else {
-                drawUnknown(g, cx, cy, 17, 17);
+                GridRender.unknown(g, font, cx, cy, 17, 17);
             }
         }
         // Player slot backgrounds (container slots are offscreen, skip them).
@@ -118,13 +101,6 @@ public class ChestGridScreen extends AbstractContainerScreen<ChestGridMenu> {
             if (slot.x < 0) continue;
             g.fill(x0 + slot.x - 1, y0 + slot.y - 1, x0 + slot.x + 17, y0 + slot.y + 17, 0xFF1C242C);
         }
-    }
-
-    private void drawUnknown(GuiGraphics g, int cx, int cy, int w, int h) {
-        g.fill(cx, cy, cx + w, cy + h, 0xFF14181D);
-        g.renderOutline(cx, cy, w, h, 0xFF3A4652);
-        String q = "?";
-        g.drawString(font, q, cx + (w - font.width(q)) / 2, cy + (h - 8) / 2, 0xFF8AA0B4, false);
     }
 
     /** @return {cellX, cellY} with cellY in [0, rows+STRIP_ROWS), or null. */
