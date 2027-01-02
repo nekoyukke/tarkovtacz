@@ -45,9 +45,9 @@ public final class AmmoTypes {
     public record Cost(int count, List<Material> materials) {}
 
     private record Table(List<AmmoDef> defs, Map<String, BaseCost> baseCosts,
-                         Map<String, String> labels) {}
+                         Map<String, String> labels, Set<String> disabled) {}
 
-    private static volatile Table table = new Table(List.of(), Map.of(), Map.of());
+    private static volatile Table table = new Table(List.of(), Map.of(), Map.of(), Set.of());
     private static volatile String sourceJson = null;
     private static volatile Path configFile = null;
     // Local (own config) definitions, kept so a server-synced table does not
@@ -168,14 +168,34 @@ public final class AmmoTypes {
     public static String sourceJson() { return sourceJson; }
     public static Path configFile() { return configFile; }
 
+    /** Caliber explicitly disabled in config ("types": []): no ammo
+     *  types at all for it, and the generic five do NOT revive (v1.7.0).
+     *  Damage adjustment is skipped for such calibers (Events.onHurt),
+     *  conversion/give commands fail, and resolve() returns a neutral
+     *  placeholder so display/queue code never crashes. Unknown
+     *  calibers (no table entry at all) still get the generic five. */
+    public static boolean isDisabled(String ammoId) {
+        return table.disabled().contains(canonicalCaliber(ammoId));
+    }
+    public static Set<String> disabledCalibers() { return table.disabled(); }
+    /** Neutral placeholder for a disabled caliber: no type identity,
+     *  damage 1.0, no glow, jam multiplier 1. Never listed anywhere. */
+    public static AmmoDef neutralDef(String ammoId) {
+        String cal = canonicalCaliber(ammoId);
+        String label = table.labels().getOrDefault(cal, cal);
+        return new AmmoDef(cal, label, "", label, 0, 1.0, AmmoType.FMJ,
+            false, false, 1.0, 2, false, 800, defaultGlowColor(cal), 0, 0, false);
+    }
     public static List<AmmoDef> typesFor(String ammoId) {
         String cal = canonicalCaliber(ammoId);
+        if (table.disabled().contains(cal)) return List.of();
         List<AmmoDef> out = new ArrayList<>();
         for (AmmoDef v : table.defs()) if (v.caliber().equals(cal)) out.add(v);
         return out.isEmpty() ? genericTypes(cal) : out;
     }
     public static boolean hasTable(String ammoId) {
         String cal = canonicalCaliber(ammoId);
+        if (table.disabled().contains(cal)) return true; // entry exists, disabled
         for (AmmoDef v : table.defs()) if (v.caliber().equals(cal)) return true;
         return false;
     }
@@ -195,6 +215,7 @@ public final class AmmoTypes {
             : (typeId != null && !typeId.isEmpty()) ? typeId : null;
         if (wanted != null && !wanted.isEmpty())
             for (AmmoDef v : list) if (v.id().equalsIgnoreCase(wanted)) return v;
+        if (list.isEmpty()) return neutralDef(ammoId); // disabled caliber
         return representative(ammoId, type);
     }
     /** Representative of a generic type, or null when this caliber has no such type
@@ -210,7 +231,9 @@ public final class AmmoTypes {
         if (v != null) return v;
         // Safe fallback for display/resync/legacy migration: FMJ, never an HP/AP head entry.
         v = representativeOrNull(ammoId, AmmoType.FMJ);
-        return v != null ? v : typesFor(ammoId).get(0);
+        if (v != null) return v;
+        List<AmmoDef> list = typesFor(ammoId);
+        return list.isEmpty() ? neutralDef(ammoId) : list.get(0);
     }
     /** Default tracer glow color by caliber origin: Russian/Chinese green, shotgun orange, else red. */
     public static int defaultGlowColor(String caliberKey) {
@@ -352,6 +375,7 @@ public final class AmmoTypes {
         List<AmmoDef> out = new ArrayList<>();
         Map<String, BaseCost> baseCosts = new LinkedHashMap<>();
         Map<String, String> labels = new LinkedHashMap<>();
+        Set<String> disabled = new HashSet<>();
         Set<String> seen = new HashSet<>();
         for (Map.Entry<String, JsonElement> en : calibers.entrySet()) {
             String caliber = canonicalCaliber(en.getKey());
@@ -364,6 +388,9 @@ public final class AmmoTypes {
                 baseCosts.put(caliber, parseBaseCost(c.getAsJsonObject("baseCost")));
             if (!c.has("types") || !c.get("types").isJsonArray())
                 throw new IllegalArgumentException("caliber " + caliber + " missing \"types\" array");
+            // "types": [] disables the caliber outright (v1.7.0): the
+            // generic five must not revive for it.
+            if (c.getAsJsonArray("types").isEmpty()) disabled.add(caliber);
             for (JsonElement el : c.getAsJsonArray("types")) {
                 if (!el.isJsonObject()) throw new IllegalArgumentException("type entry is not an object: " + el);
                 out.add(parseDef(caliber, label, el.getAsJsonObject(), seen));
@@ -371,8 +398,13 @@ public final class AmmoTypes {
                     throw new IllegalArgumentException("too many ammo types (max " + MAX_TYPES + ")");
             }
         }
-        if (out.isEmpty()) throw new IllegalArgumentException("no ammo types defined");
-        return new Table(List.copyOf(out), Map.copyOf(baseCosts), Map.copyOf(labels));
+        if (out.isEmpty() && disabled.isEmpty())
+            throw new IllegalArgumentException("no ammo types defined");
+        // A caliber cannot be both defined and disabled (duplicate keys
+        // canonicalizing to the same caliber): definitions win.
+        for (AmmoDef d : out) disabled.remove(d.caliber());
+        return new Table(List.copyOf(out), Map.copyOf(baseCosts), Map.copyOf(labels),
+            Set.copyOf(disabled));
     }
     private static Table parseLegacy(JsonArray variants) {
         if (variants.size() > MAX_TYPES)
@@ -389,7 +421,7 @@ public final class AmmoTypes {
             out.add(parseDef(caliber, label, o, seen));
         }
         if (out.isEmpty()) throw new IllegalArgumentException("variants array is empty");
-        return new Table(List.copyOf(out), Map.of(), Map.copyOf(labels));
+        return new Table(List.copyOf(out), Map.of(), Map.copyOf(labels), Set.of());
     }
     private static AmmoDef parseDef(String caliber, String label, JsonObject o, Set<String> seen) {
         String id = str(o, "id", "").trim().toLowerCase(Locale.ROOT);
@@ -459,6 +491,7 @@ public final class AmmoTypes {
         JsonObject calibers = new JsonObject();
         Map<String, List<AmmoDef>> byCaliber = new LinkedHashMap<>();
         for (AmmoDef d : table.defs()) byCaliber.computeIfAbsent(d.caliber(), k -> new ArrayList<>()).add(d);
+        for (String cal : table.disabled()) byCaliber.putIfAbsent(cal, List.of());
         for (Map.Entry<String, List<AmmoDef>> en : byCaliber.entrySet()) {
             JsonObject c = new JsonObject();
             c.addProperty("label", table.labels().getOrDefault(en.getKey(), en.getKey()));
@@ -577,14 +610,17 @@ public final class AmmoTypes {
         for (AmmoDef d : table.defs()) have.add(d.caliber() + "/" + d.id());
         List<AmmoDef> defs = new ArrayList<>(table.defs());
         boolean changed = false;
-        for (AmmoDef d : defaults.defs())
+        for (AmmoDef d : defaults.defs()) {
+            if (table.disabled().contains(d.caliber())) continue; // disabled stays disabled
             if (have.add(d.caliber() + "/" + d.id()) && defs.size() < MAX_TYPES) { defs.add(d); changed = true; }
+        }
         Map<String, BaseCost> costs = new LinkedHashMap<>(table.baseCosts());
         defaults.baseCosts().forEach((k, v) -> { if (costs.putIfAbsent(k, v) == null) {} });
         Map<String, String> labels = new LinkedHashMap<>(table.labels());
         defaults.labels().forEach(labels::putIfAbsent);
         if (!changed && costs.size() == table.baseCosts().size()) return false;
-        table = new Table(List.copyOf(defs), Map.copyOf(costs), Map.copyOf(labels));
+        table = new Table(List.copyOf(defs), Map.copyOf(costs), Map.copyOf(labels),
+            table.disabled());
         sourceJson = toJson(table);
         return true;
     }
@@ -599,7 +635,8 @@ public final class AmmoTypes {
     public static synchronized void restoreLocal() {
         if (!serverApplied) return;
         serverApplied = false;
-        if (localTable != null && !localTable.defs().isEmpty()) {
+        if (localTable != null
+                && (!localTable.defs().isEmpty() || !localTable.disabled().isEmpty())) {
             table = localTable; sourceJson = localJson;
         } else if (configFile == null || loadFromFile(configFile) != null) {
             // Local file broken/absent: defaults, never the server table.

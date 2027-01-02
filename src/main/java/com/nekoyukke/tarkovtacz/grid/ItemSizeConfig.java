@@ -49,7 +49,12 @@ public final class ItemSizeConfig {
     public static final int MAX_JSON_BYTES = 240_000;
     private static final int MAX_ENTRIES = 512;
     private static final int MAX_DIM = 16;
-    private static final int MAX_CONTAINER_DIM = 32;
+    /** Container grid caps (v1.7.0): config dimensions clamp to
+     *  16x12 so a typo cannot push the loadout/grid screens off-screen
+     *  (same bound the stash already had). Contents beyond the clamp
+     *  are sanitize-ejected to inventory/stash/mail, never deleted. */
+    public static final int MAX_CONTAINER_COLS = 16;
+    public static final int MAX_CONTAINER_ROWS = 12;
 
     public static String sourceJson() { return sourceJson; }
     public static Path configFile() { return configFile; }
@@ -161,7 +166,8 @@ public final class ItemSizeConfig {
             sizeMap(obj, "attachmentTypes", MAX_DIM),
             List.copyOf(thresholds), Set.copyOf(smallFamilies), magSmall, magDefault,
             sizeMap(obj, "armorSlots", MAX_DIM), sizeMap(obj, "itemClasses", MAX_DIM),
-            sizeMap(obj, "nameKeywords", MAX_DIM), sizeMap(obj, "containers", MAX_CONTAINER_DIM));
+            sizeMap(obj, "nameKeywords", MAX_DIM),
+            containerMap(obj, "containers"));
     }
 
     private static Map<String, int[]> sizeMap(JsonObject obj, String key, int maxDim) {
@@ -175,8 +181,22 @@ public final class ItemSizeConfig {
         return Collections.unmodifiableMap(new LinkedHashMap<>(out));
     }
 
+    private static Map<String, int[]> containerMap(JsonObject obj, String key) {
+        Map<String, int[]> out = new LinkedHashMap<>();
+        if (!obj.has(key) || !obj.get(key).isJsonObject()) return Map.of();
+        for (Map.Entry<String, JsonElement> en : obj.getAsJsonObject(key).entrySet()) {
+            if (out.size() >= MAX_ENTRIES) break;
+            int[] s = size(en.getValue(), MAX_CONTAINER_COLS, MAX_CONTAINER_ROWS);
+            if (s != null) out.put(norm(en.getKey()), s);
+        }
+        return Collections.unmodifiableMap(new LinkedHashMap<>(out));
+    }
+
     /** [w,h] or "WxH"; clamped to [1,maxDim]; null when unparseable. */
     private static int[] size(JsonElement el, int maxDim) {
+        return size(el, maxDim, maxDim);
+    }
+    private static int[] size(JsonElement el, int maxW, int maxH) {
         try {
             int w, h;
             if (el != null && el.isJsonArray() && el.getAsJsonArray().size() == 2) {
@@ -187,7 +207,7 @@ public final class ItemSizeConfig {
                 if (a.length != 2) return null;
                 w = Integer.parseInt(a[0].trim()); h = Integer.parseInt(a[1].trim());
             } else return null;
-            return new int[]{Math.max(1, Math.min(maxDim, w)), Math.max(1, Math.min(maxDim, h))};
+            return new int[]{Math.max(1, Math.min(maxW, w)), Math.max(1, Math.min(maxH, h))};
         } catch (Exception e) { return null; }
     }
 

@@ -29,8 +29,9 @@ public final class Client {
     public static final KeyMapping MAG_CHECK = new KeyMapping("key.tarkovtacz.mag_check", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_Y, "key.categories.tarkovtacz");
     public static final KeyMapping OPEN_RIG = new KeyMapping("key.tarkovtacz.open_rig", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_N, "key.categories.tarkovtacz");
     public static final KeyMapping OPEN_BACKPACK = new KeyMapping("key.tarkovtacz.open_backpack", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_B, "key.categories.tarkovtacz");
+    public static final KeyMapping CANCEL_MEDICAL = new KeyMapping("key.tarkovtacz.cancel_medical", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_X, "key.categories.tarkovtacz");
     private Client() {}
-    @SubscribeEvent public static void keys(RegisterKeyMappingsEvent e) { e.register(CLEAR_JAM); e.register(MAG_CHECK); e.register(OPEN_RIG); e.register(OPEN_BACKPACK); }
+    @SubscribeEvent public static void keys(RegisterKeyMappingsEvent e) { e.register(CLEAR_JAM); e.register(MAG_CHECK); e.register(OPEN_RIG); e.register(OPEN_BACKPACK); e.register(CANCEL_MEDICAL); }
     @SubscribeEvent public static void screens(FMLClientSetupEvent e) { e.enqueueWork(() -> {
         // MenuScreens.register is private in Mojang mappings (widened by Forge AT in dev);
         // reflection keeps this compiling against plain official mappings too.
@@ -63,7 +64,7 @@ public final class Client {
             m.invoke(null, TarkovTacz.GRID_MENU.get(), proxy);
             m.invoke(null, TarkovTacz.CHEST_MENU.get(), proxy);
             m.invoke(null, TarkovTacz.LOADOUT_MENU.get(), proxy);
-            ChestGridScreen.clickSender = (x, y, shift) -> Net.CHANNEL.sendToServer(new Net.ChestClick(x, y, shift));
+            ChestGridScreen.clickSender = (x, y, shift, button) -> Net.CHANNEL.sendToServer(new Net.ChestClick(x, y, shift, button));
         } catch (Exception ex) { throw new RuntimeException(ex); }
     }); }
     @SubscribeEvent public static void overlays(RegisterGuiOverlaysEvent e) {
@@ -117,6 +118,21 @@ public final class Client {
     }
     private static void drawStatusHud(Object gui, GuiGraphics g, int w, int h) {
         Minecraft mc = Minecraft.getInstance();
+        // Medical treatment progress + cancel hint (movement does not
+        // interrupt; only the explicit key does).
+        if (mc.player != null && mc.player.isUsingItem()
+                && com.nekoyukke.tarkovtacz.item.MedicalItems.isMedical(mc.player.getUseItem())
+                && (Net.useSyncedConfig() ? Net.clientEnableMedicalCancel
+                    : com.nekoyukke.tarkovtacz.Config.ENABLE_MEDICAL_CANCEL.get())) {
+            int duration = Math.max(1, mc.player.getUseItem().getUseDuration());
+            float progress = 1f - (float) mc.player.getUseItemRemainingTicks() / duration;
+            int barW = 80, barX = w / 2 - barW / 2, barY = h - 72;
+            g.fill(barX - 1, barY - 1, barX + barW + 1, barY + 6, 0xAA000000);
+            g.fill(barX, barY, barX + (int) (barW * Math.max(0f, Math.min(1f, progress))), barY + 5, 0xFF66CC88);
+            Component hint = Component.translatable("hud.tarkovtacz.cancel_medical",
+                CANCEL_MEDICAL.getTranslatedKeyMessage());
+            g.drawString(mc.font, hint, w / 2 - mc.font.width(hint) / 2, barY + 8, 0xFFFFFFFF, true);
+        }
         int y = h - 42;
         if (Net.clientWeightKg >= 0) {
             String text = String.format("%.1f kg", Net.clientWeightKg);
@@ -222,7 +238,8 @@ public final class Client {
      *  inventory is a different screen class and stays vanilla. When the
      *  overhaul is off this never fires and vanilla behavior is untouched. */
     @SubscribeEvent public static void onScreenOpening(ScreenEvent.Opening e) {
-        if (!Net.clientInventoryOverhaul) return;
+        if (!Net.clientInventoryOverhaul
+                && !(Net.clientConfigSynced && (Net.clientEnableStash || Net.clientEnableMail))) return;
         Minecraft mc = Minecraft.getInstance();
         // Creative/spectator keep vanilla inventory (loadout is survival UI).
         if (mc.player == null || mc.player.getAbilities().instabuild || mc.player.isSpectator()) return;
@@ -249,6 +266,9 @@ public final class Client {
         Net.clientConfigSynced = false; Net.clientPrimaryTypes = null;
         Net.clientSidearmTypes = null; Net.clientMagScope = null;
         Net.clientPockets = ItemStack.EMPTY;
+        Net.clientEnableMedicalCancel = true; Net.clientEnableStash = true;
+        Net.clientEnableMail = true; Net.clientOffhandAllowGuns = false;
+        Net.clientEnableSiccCase = true;
         Net.clientMedkitHeal = -1; Net.clientMedkitMaxCharges = -1; Net.clientPainkillerDurationTicks = -1;
     }
     @SubscribeEvent public static void clientTick(TickEvent.ClientTickEvent e) {
@@ -259,6 +279,18 @@ public final class Client {
         boolean shift = Minecraft.getInstance().player != null && Minecraft.getInstance().player.isShiftKeyDown();
         while (OPEN_RIG.consumeClick()) Net.CHANNEL.sendToServer(new Net.EquipAction(shift ? 2 : 0));
         while (OPEN_BACKPACK.consumeClick()) Net.CHANNEL.sendToServer(new Net.EquipAction(shift ? 3 : 1));
+        while (CANCEL_MEDICAL.consumeClick()) {
+            Minecraft mc0 = Minecraft.getInstance();
+            if (mc0.player != null && mc0.player.isUsingItem()
+                    && com.nekoyukke.tarkovtacz.item.MedicalItems.isMedical(mc0.player.getUseItem())) {
+                mc0.player.stopUsingItem(); // local stop: no consume on either side
+                Net.CHANNEL.sendToServer(new Net.CancelMedical());
+                // Right-click still held must not instantly restart the
+                // treatment: clear the use key's down state until the
+                // next physical press.
+                mc0.options.keyUse.setDown(false);
+            }
+        }
         // Magazine-only reload: TaCZ refuses to start a reload (no animation, no
         // packet) when the player carries no loose ammo, because canReload only
         // looks for loose ammo / ammo boxes. Detect the reload key edge here,
@@ -378,7 +410,8 @@ public final class Client {
             if (!carried.isEmpty() && cell != null) {
                 int[] s = ItemSizes.sizeOf(carried);
                 GridMath.Rect cand = GridMath.rect(cell[0], cell[1], s[0], s[1], rotated);
-                boolean ok = GridMath.canPlace(menu.cols, menu.rows, GridStore.rects(placements), cand, -1);
+                boolean ok = GridMath.canPlace(menu.cols, menu.rows, GridStore.rects(placements), cand, -1)
+                    && Nesting.canPlaceInGrid(Nesting.kindOfContainer(container), carried, Nesting.siccEnabled());
                 int cx = x0 + GridMenu.GRID_X + cand.x() * GridMenu.CELL, cy = y0 + GridMenu.GRID_Y + cand.y() * GridMenu.CELL;
                 g.fill(cx, cy, cx + cand.w() * GridMenu.CELL - 1, cy + cand.h() * GridMenu.CELL - 1, ok ? 0x5533CC66 : 0x55CC3333);
             }
@@ -393,8 +426,8 @@ public final class Client {
         }
         @Override public boolean mouseClicked(double mouseX, double mouseY, int button) {
             int[] cell = cellAt(mouseX, mouseY);
-            if (cell != null && button == 0) {
-                Net.CHANNEL.sendToServer(new Net.GridClick(cell[0], cell[1], rotated, hasShiftDown()));
+            if (cell != null && (button == 0 || button == 1)) {
+                Net.CHANNEL.sendToServer(new Net.GridClick(cell[0], cell[1], rotated, hasShiftDown(), button));
                 return true;
             }
             return super.mouseClicked(mouseX, mouseY, button);

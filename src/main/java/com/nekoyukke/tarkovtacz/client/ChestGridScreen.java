@@ -20,8 +20,8 @@ import java.util.List;
  *  - register screen for the chest_grid MenuType (same reflection pattern as
  *    Client.screens, constructor ChestGridScreen::new);
  *  - wire clickSender to the new Net packet, e.g.
- *      ChestGridScreen.clickSender = (x, y, shift) ->
- *          Net.CHANNEL.sendToServer(new Net.ChestClick(x, y, shift));
+ *      ChestGridScreen.clickSender = (x, y, shift, button) ->
+ *          Net.CHANNEL.sendToServer(new Net.ChestClick(x, y, shift, button));
  *    TODO(parent): Net.ChestClick does not exist yet; until wired, clicks
  *    are dropped here instead of referencing a missing class.
  */
@@ -29,7 +29,7 @@ import java.util.List;
 public class ChestGridScreen extends AbstractContainerScreen<ChestGridMenu> {
     /** Click intent: cellX in [0,cols), cellY in [0,rows+STRIP_ROWS)
      *  (strip rows encode overflow ordinal, see ChestGridMenu). */
-    public interface ClickSender { void send(int cellX, int cellY, boolean shift); }
+    public interface ClickSender { void send(int cellX, int cellY, boolean shift, int button); }
     public static volatile ClickSender clickSender;
 
     private List<ChestGridMenu.Placement> cachedPlacements = List.of();
@@ -165,16 +165,16 @@ public class ChestGridScreen extends AbstractContainerScreen<ChestGridMenu> {
                 int ltX = leftPos + ChestGridMenu.GRID_X + font.width(label);
                 ClickSender sender = clickSender;
                 if (sender != null && mouseX >= ltX && mouseX < ltX + font.width("<"))
-                    { sender.send(-1, 0, false); return true; }
+                    { sender.send(-1, 0, false, 0); return true; }
                 if (sender != null && mouseX >= ltX + font.width("< ")
                         && mouseX < ltX + font.width("< >"))
-                    { sender.send(-2, 0, false); return true; }
+                    { sender.send(-2, 0, false, 0); return true; }
             }
         }
         int[] cellPos = cellAt(mouseX, mouseY);
-        if (cellPos != null && button == 0) {
+        if (cellPos != null && (button == 0 || button == 1)) {
             ClickSender sender = clickSender;
-            if (sender != null) sender.send(cellPos[0], cellPos[1], hasShiftDown());
+            if (sender != null) sender.send(cellPos[0], cellPos[1], hasShiftDown(), button);
             return true;
         }
         return super.mouseClicked(mouseX, mouseY, button);

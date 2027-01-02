@@ -46,6 +46,7 @@ public class TarkovTacz {
     public static final RegistryObject<Item> BACKPACK = ITEMS.register("backpack", () -> new ContainerItem("backpack", 10, 7, false));
     public static final RegistryObject<Item> BACKPACK_LARGE = ITEMS.register("backpack_large", () -> new ContainerItem("backpack_large", 10, 8, false));
     public static final RegistryObject<Item> SECURE_POUCH = ITEMS.register("secure_pouch", () -> new ContainerItem("secure_pouch", 4, 3, true));
+    public static final RegistryObject<Item> SICC_CASE = ITEMS.register("sicc_case", () -> new ContainerItem("sicc_case", 3, 2, false));
     public static final RegistryObject<Item> MAGAZINE = ITEMS.register("magazine", MagazineItem::new);
     public static final RegistryObject<Item> BLANK_MAGAZINE = ITEMS.register("blank_magazine", BlankMagazineItem::new);
     public static final RegistryObject<Item> CLEANING_KIT = ITEMS.register("cleaning_kit", SimpleItems.CleaningKit::new);
@@ -69,7 +70,7 @@ public class TarkovTacz {
         .displayItems((params, out) -> {
             out.accept(CHEST_RIG_SMALL.get()); out.accept(CHEST_RIG.get()); out.accept(CHEST_RIG_LARGE.get());
             out.accept(BACKPACK_SMALL.get()); out.accept(BACKPACK.get()); out.accept(BACKPACK_LARGE.get());
-            out.accept(SECURE_POUCH.get());
+            out.accept(SECURE_POUCH.get()); out.accept(SICC_CASE.get());
             out.accept(CLEANING_KIT.get()); out.accept(BLANK_MAGAZINE.get());
             out.accept(BANDAGE.get()); out.accept(TOURNIQUET.get()); out.accept(SPLINT.get()); out.accept(PAINKILLER.get()); out.accept(MEDKIT.get()); out.accept(CMS.get());
             for (String fam : List.of("stanag", "ak762", "ak545", "ak556", "sr25", "scarh", "fal", "g3",

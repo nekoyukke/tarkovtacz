@@ -20,6 +20,7 @@ public final class Config {
     public static final ForgeConfigSpec.ConfigValue<List<? extends String>> WEIGHT_OVERRIDES, ATTACHMENT_SIZE_BONUS;
     public static final ForgeConfigSpec.IntValue CHEST_SEARCH_TICKS, CHEST_GRID_COLS;
     public static final ForgeConfigSpec.DoubleValue LIMB_DAMAGE_SCALE, BLEED_CHANCE, FRACTURE_CHANCE;
+    public static final ForgeConfigSpec.DoubleValue BLEED_MIN_DAMAGE, FRACTURE_MIN_DAMAGE;
     public static final ForgeConfigSpec.DoubleValue TOTEM_VITAL_HEAL_FRACTION, TOTEM_OTHER_HEAL_FRACTION;
     public static final ForgeConfigSpec.IntValue PAINKILLER_TICKS, MEDKIT_CHARGES;
     public static final ForgeConfigSpec.DoubleValue MEDKIT_HEAL;
@@ -33,6 +34,11 @@ public final class Config {
     public static final ForgeConfigSpec.BooleanValue ENABLE_INVENTORY_OVERHAUL, ENABLE_WEAPON_SLOTS, QUICK_SLOT_ALLOW_GUNS;
     public static final ForgeConfigSpec.ConfigValue<List<? extends String>> PRIMARY_WEAPON_TYPES, SIDEARM_WEAPON_TYPES;
     public static final ForgeConfigSpec.DoubleValue CONTAINER_WEIGHT_BASE, CONTAINER_WEIGHT_PER_CELL;
+    // stash / mail / pouch limit / SICC / offhand / medical cancel
+    public static final ForgeConfigSpec.BooleanValue ENABLE_STASH, ENABLE_MAIL, MAIL_EXPIRY_DELETE;
+    public static final ForgeConfigSpec.IntValue MAIL_MAX_ENTRIES, MAIL_EXPIRY_DAYS;
+    public static final ForgeConfigSpec.IntValue SECURE_POUCH_LIMIT;
+    public static final ForgeConfigSpec.BooleanValue ENABLE_SICC_CASE, OFFHAND_ALLOW_GUNS, ENABLE_MEDICAL_CANCEL;
     /** Client-only spec (tarkovtacz-client.toml). */
     public static final ForgeConfigSpec CLIENT_SPEC;
     public static final ForgeConfigSpec.BooleanValue DISABLE_ARCANA_AMMO_SWITCH_UI;
@@ -137,6 +143,16 @@ public final class Config {
         LIMB_DAMAGE_SCALE = b.comment("Vanilla damage -> limb HP damage multiplier (limb pool is 440 total).").defineInRange("damageScale", 4.0, 0, 50);
         BLEED_CHANCE = b.defineInRange("bleedChance", 0.35, 0, 1);
         FRACTURE_CHANCE = b.defineInRange("fractureChance", 0.25, 0, 1);
+        BLEED_MIN_DAMAGE = b.comment(
+            "Minimum limb damage (limb HP, after damageScale) for a bleed roll;",
+            "hits below this never start bleeding. 0 = every hit rolls.")
+            .defineInRange("bleedMinLimbDamage", 1.0, 0, 440);
+        FRACTURE_MIN_DAMAGE = b.comment(
+            "Minimum limb damage (limb HP, after damageScale) for a fracture roll;",
+            "hits below this never fracture (a blacked-out limb still counts as",
+            "fractured; fall fractures keep their own fallFractureThreshold).",
+            "0 = every hit rolls.")
+            .defineInRange("fractureMinLimbDamage", 4.0, 0, 440);
         PAINKILLER_TICKS = b.defineInRange("painkillerTicks", 6000, 20, 72000);
         MEDKIT_CHARGES = b.comment("AI-2 HP pool (EFT 100). Config key name kept from v1.4.").defineInRange("medkitCharges", 100, 1, 10000);
         MEDKIT_HEAL = b.comment("AI-2 max limb HP restored per use, drawn from the pool (EFT 50/use, pool 100).").defineInRange("medkitHeal", 50.0, 1, 440);
@@ -161,6 +177,12 @@ public final class Config {
         CMS_USE_TICKS = b.comment("CMS surgery use time in ticks (EFT 16s = 320).").defineInRange("cmsUseTicks", 320, 20, 7200);
         CMS_CAP_MIN = b.comment("CMS restored part max-HP cap fraction, min roll (EFT 0.25).").defineInRange("cmsCapMin", 0.25, 0.01, 1);
         CMS_CAP_MAX = b.comment("CMS restored part max-HP cap fraction, max roll (EFT 0.45).").defineInRange("cmsCapMax", 0.45, 0.01, 1);
+        ENABLE_MEDICAL_CANCEL = b.comment(
+            "Medical items can be cancelled mid-use with the cancel key",
+            "(default X, rebindable; HUD shows the key while treating).",
+            "Cancelling consumes nothing: effects and pool/uses are only",
+            "spent when the use completes. Movement never cancels.")
+            .define("enableMedicalCancel", true);
         b.pop(); b.push("equipAndSearch");
         ENABLE_EQUIP = b.comment("Chest rig / backpack can be worn (shift+right-click to equip, keys to open).").define("enableEquip", true);
         MAG_SEARCH_SCOPE = b.comment("Magazine reload search scope: inventory | containers | equipped | all")
@@ -198,6 +220,61 @@ public final class Config {
             .defineInRange("containerWeightBaseKg", 0.6, 0, 50);
         CONTAINER_WEIGHT_PER_CELL = b.comment("Rig/backpack shell weight per grid cell, kg; larger containers weigh more.")
             .defineInRange("containerWeightPerCellKg", 0.02, 0, 5);
+        SECURE_POUCH_LIMIT = b.comment(
+            "How many secure pouches a player may carry at once (inventory +",
+            "offhand + pockets + worn/carried containers + cursor). Excess",
+            "pouches are evacuated to the stash, then mail; never deleted.",
+            "Pouches in the stash/mail/chests do not count. 0 = unlimited.")
+            .defineInRange("securePouchLimit", 1, 0, 64);
+        ENABLE_SICC_CASE = b.comment(
+            "SICC case: a small grid case that may be nested inside the",
+            "secure pouch (the only allowed container nesting). Turning this",
+            "off evacuates cases from pouches to stash/mail; the item itself",
+            "can still be opened so contents are never stranded. Shulker",
+            "boxes and bundles never fit in the pouch or the case, and a",
+            "pouch hidden inside a shulker box/bundle is extracted to",
+            "stash/mail (it does not gain death-keep through the box).")
+            .define("enableSiccCase", true);
+        OFFHAND_ALLOW_GUNS = b.comment(
+            "Allow guns in the offhand slot. Default false: guns found there",
+            "(F-key swap, other menus, pickup) are re-filed to a weapon slot,",
+            "grids, overflow, then stash/mail; never deleted.")
+            .define("offhandAllowGuns", false);
+        b.pop(); b.push("stashMail");
+        ENABLE_STASH = b.comment(
+            "Player stash: a persistent storage grid shown in the loadout",
+            "screen (dimensions from item_sizes.json containers.stash,",
+            "default 10x8). Overflow items with nowhere else to go",
+            "(sanitize ejections, pocket evacuation, old-magazine return",
+            "failure, rule violations, menu returns) land here first,",
+            "then in mail, and only drop when both are disabled/full.",
+            "Turning this off hides the section and stops new deposits;",
+            "stored contents stay stored and reappear when re-enabled.")
+            .define("enableStash", true);
+        ENABLE_MAIL = b.comment(
+            "Mail inbox: overflow that does not fit the stash is mailed to",
+            "the player and can be claimed from the loadout screen",
+            "(click an entry to file it into inventory/grids; what does",
+            "not fit stays in the mail). Turning this off hides the inbox",
+            "and stops new mail; existing mail stays stored.")
+            .define("enableMail", true);
+        MAIL_MAX_ENTRIES = b.comment(
+            "Soft mail capacity. Mail beyond this is still kept (nothing",
+            "is deleted for being over the limit) and the player is warned;",
+            "the value only drives the warning and the inbox display.",
+            "A hard safety cap of 10000 entries applies: beyond that,",
+            "overflow drops on the ground instead of mailing.")
+            .defineInRange("mailMaxEntries", 200, 1, 10000);
+        MAIL_EXPIRY_DAYS = b.comment(
+            "Days after which mail counts as expired (shown as expired in",
+            "the inbox). 0 = mail never expires. Expired mail is kept",
+            "unless mailExpiryDelete is true.")
+            .defineInRange("mailExpiryDays", 0, 0, 3650);
+        MAIL_EXPIRY_DELETE = b.comment(
+            "Delete expired mail on login. Default false: expired mail is",
+            "kept indefinitely and stays claimable (loss prevention first).",
+            "Only takes effect when mailExpiryDays > 0.")
+            .define("mailExpiryDelete", false);
         b.pop();
         SPEC = b.build();
     }

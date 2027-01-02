@@ -95,7 +95,17 @@ public final class MagSearch {
         }
     }
 
-    public enum ReturnResult { INVENTORY, EQUIPPED_RIG, EQUIPPED_BACKPACK, CARRIED_CONTAINER, OFFHAND, DROPPED }
+    public enum ReturnResult { INVENTORY, POCKETS, EQUIPPED_RIG, EQUIPPED_BACKPACK, CARRIED_CONTAINER, OFFHAND, OVERFLOW, DROPPED }
+
+    /** Old-magazine return priority (v1.7.0, as documented): inventory
+     *  -> pockets -> worn rig/backpack -> carried containers -> offhand
+     *  -> stash/mail/drop overflow. Scope still gates the container
+     *  steps; pockets only exist while the overhaul is on. */
+    public enum ReturnDest { INVENTORY, POCKETS, EQUIPPED, CARRIED, OFFHAND, OVERFLOW }
+    public static List<ReturnDest> returnOrder() {
+        return List.of(ReturnDest.INVENTORY, ReturnDest.POCKETS, ReturnDest.EQUIPPED,
+            ReturnDest.CARRIED, ReturnDest.OFFHAND, ReturnDest.OVERFLOW);
+    }
 
     // ---------- scoring (identical to Events.magScore / caliberOf) ----------
 
@@ -156,7 +166,7 @@ public final class MagSearch {
         // must not act as invisible storage.
         if (com.nekoyukke.tarkovtacz.player.Loadout.overhaulEnabled()) {
             com.nekoyukke.tarkovtacz.player.Loadout.sanitizePockets(player,
-                stack -> TarkovTacz.giveOrDrop(player, stack));
+                stack -> com.nekoyukke.tarkovtacz.Events.giveOrOverflow(player, stack));
             ItemStack pockets = com.nekoyukke.tarkovtacz.player.Loadout.pocketsStack(player);
             List<GridStore.Placement> placements = GridStore.load(pockets);
             for (int i = 0; i < placements.size(); i++) {
@@ -206,7 +216,7 @@ public final class MagSearch {
     static boolean sanitizeContainer(ServerPlayer player, ItemStack container) {
         if (!(container.getItem() instanceof ContainerItem ci) || ci.secure) return false;
         boolean changed = GridStore.sanitize(container, ci.cols(), ci.rows(),
-            stack -> com.nekoyukke.tarkovtacz.TarkovTacz.giveOrDrop(player, stack));
+            stack -> com.nekoyukke.tarkovtacz.Events.giveOrOverflow(player, stack));
         if (changed) player.getInventory().setChanged();
         return changed;
     }
@@ -257,7 +267,7 @@ public final class MagSearch {
         if (removed.getCount() > 1) {
             ItemStack excess = removed.copy(); excess.setCount(removed.getCount() - 1);
             removed.setCount(1);
-            TarkovTacz.giveOrDrop(player, excess);
+            com.nekoyukke.tarkovtacz.Events.giveOrOverflow(player, excess);
         }
         return removed;
     }
@@ -353,63 +363,36 @@ public final class MagSearch {
     }
 
     /**
-     * Put a magazine back: inventory -> worn rig -> worn backpack -> carried
-     * rig/backpack -> offhand -> drop. Container steps are gated by scope, so
-     * Scope.INVENTORY reproduces the legacy behavior exactly and
-     * Scope.EQUIPPED is inventory -> worn -> offhand -> drop. Never loses
-     * the magazine: the last resort is always a drop.
+     * Put a magazine back, in returnOrder(): inventory -> pockets ->
+     * worn rig/backpack -> carried rig/backpack -> offhand ->
+     * stash/mail/drop. Container steps are gated by scope, so
+     * Scope.INVENTORY is inventory -> pockets -> offhand -> overflow.
+     * Never loses the magazine: the last resort is stash/mail, then a
+     * drop. Inventory goes first, so sanitize ejections from the grid
+     * steps below can never take the slot the magazine itself needed
+     * (the old park-a-copy dance is gone).
      */
     public static ReturnResult returnMagazine(ServerPlayer player, ItemStack mag, Scope scope) {
         if (mag == null || mag.isEmpty()) return ReturnResult.INVENTORY;
-        // Reserve the fallback slot first: sanitize ejections during the
-        // grid attempts below giveOrDrop into free slots and could take
-        // the last fitting one hasReturnSpace counted on, dropping the
-        // magazine despite the pre-check. Park a copy there; grid homes
-        // still win, the parked copy is cleared on success.
-        int parkSlot = -1;
-        for (int i = 0; i <= 35; i++)
-            if (player.getInventory().getItem(i).isEmpty()
-                    && com.nekoyukke.tarkovtacz.player.Loadout.fitsInventorySlot(i, mag)) {
-                parkSlot = i; break;
-            }
-        boolean parkOffhand = parkSlot < 0 && player.getOffhandItem().isEmpty();
-        if (parkSlot < 0 && !parkOffhand) return returnMagazineInner(player, mag, scope, true);
-        if (parkSlot >= 0) player.getInventory().setItem(parkSlot, mag.copy());
-        else player.setItemSlot(EquipmentSlot.OFFHAND, mag.copy());
-        ItemStack working = mag.copy();
-        ReturnResult result = returnMagazineInner(player, working, scope, false);
-        if (result == ReturnResult.DROPPED) {
-            // No grid home: the parked copy is the magazine's home.
-            mag.setCount(0);
-            player.getInventory().setChanged();
-            return parkSlot >= 0 ? ReturnResult.INVENTORY : ReturnResult.OFFHAND;
-        }
-        if (parkSlot >= 0) player.getInventory().setItem(parkSlot, ItemStack.EMPTY);
-        else player.setItemSlot(EquipmentSlot.OFFHAND, ItemStack.EMPTY);
-        mag.setCount(working.getCount());
-        player.getInventory().setChanged();
-        return result;
-    }
-    private static ReturnResult returnMagazineInner(ServerPlayer player, ItemStack mag, Scope scope,
-                                                    boolean allowDrop) {
-        if (mag == null || mag.isEmpty()) return ReturnResult.INVENTORY;
-        // Overhaul: magazines belong in pockets/rig, not loose in the
-        // vanilla inventory (which would also risk landing in a weapon slot).
+        // 1. Inventory (respecting weapon/quick slot rules: the old
+        // magazine must not land in a weapon slot via vanilla add).
+        com.nekoyukke.tarkovtacz.player.Loadout.addToInventory(player, mag);
+        if (mag.isEmpty()) { player.getInventory().setChanged(); return ReturnResult.INVENTORY; }
+        // 2. Pockets (only while the overhaul is on: with it off pockets
+        // are evacuated and must not act as invisible storage).
         if (com.nekoyukke.tarkovtacz.player.Loadout.overhaulEnabled()) {
             com.nekoyukke.tarkovtacz.player.Loadout.sanitizePockets(player,
-                stack -> TarkovTacz.giveOrDrop(player, stack));
+                stack -> com.nekoyukke.tarkovtacz.Events.giveOrOverflow(player, stack));
             int[] dims = com.nekoyukke.tarkovtacz.player.Loadout.pocketDims();
             ItemStack pockets = com.nekoyukke.tarkovtacz.player.Loadout.pocketsStack(player);
             int leftover = GridStore.insert(pockets, dims[0], dims[1], mag);
             if (leftover < mag.getCount()) {
                 com.nekoyukke.tarkovtacz.player.Loadout.setPocketsStack(player, pockets);
-                if (leftover == 0) return ReturnResult.INVENTORY;
+                if (leftover == 0) return ReturnResult.POCKETS;
                 mag.setCount(leftover);
             }
-        } else {
-            com.nekoyukke.tarkovtacz.player.Loadout.addToInventory(player, mag);
-            if (mag.isEmpty()) return ReturnResult.INVENTORY;
         }
+        // 3. Worn rig/backpack.
         if (scope.includesEquipped()) {
             for (PlayerData.EquipSlot slot : PlayerData.EquipSlot.values()) {
                 ItemStack container = PlayerData.get(player, slot);
@@ -427,8 +410,9 @@ public final class MagSearch {
                 mag.setCount(leftover);
             }
         }
+        // 4. Carried rig/backpack (rigs before backpacks).
         if (scope.includesCarried()) {
-            for (PlayerData.EquipSlot kind : PlayerData.EquipSlot.values()) { // rigs before backpacks
+            for (PlayerData.EquipSlot kind : PlayerData.EquipSlot.values()) {
                 List<ItemStack> all = new ArrayList<>(player.getInventory().items);
                 all.add(player.getOffhandItem());
                 for (ItemStack container : all) {
@@ -443,19 +427,17 @@ public final class MagSearch {
                 }
             }
         }
-        if (com.nekoyukke.tarkovtacz.player.Loadout.overhaulEnabled()) {
-            // Respect weapon/quick rules: the old magazine must not land
-            // in a weapon slot via vanilla add.
-            com.nekoyukke.tarkovtacz.player.Loadout.addToInventory(player, mag);
-            if (mag.isEmpty()) return ReturnResult.INVENTORY;
-        }
+        // 5. Offhand.
         if (player.getOffhandItem().isEmpty()) {
-            player.setItemSlot(EquipmentSlot.OFFHAND, mag);
+            player.setItemSlot(EquipmentSlot.OFFHAND, mag.copy());
+            mag.setCount(0);
             player.getInventory().setChanged();
             return ReturnResult.OFFHAND;
         }
-        if (allowDrop) player.drop(mag, false);
-        return ReturnResult.DROPPED;
+        // 6. Stash -> mail -> drop (fast-reload intentional drops never
+        // come through here).
+        com.nekoyukke.tarkovtacz.Events.returnOverflow(player, mag);
+        return ReturnResult.OVERFLOW;
     }
 
     /**
@@ -469,7 +451,7 @@ public final class MagSearch {
         if (mag == null || mag.isEmpty()) return true;
         if (com.nekoyukke.tarkovtacz.player.Loadout.overhaulEnabled()) {
             com.nekoyukke.tarkovtacz.player.Loadout.sanitizePockets(player,
-                stack -> TarkovTacz.giveOrDrop(player, stack));
+                stack -> com.nekoyukke.tarkovtacz.Events.giveOrOverflow(player, stack));
             int[] dims = com.nekoyukke.tarkovtacz.player.Loadout.pocketDims();
             ItemStack pockets = com.nekoyukke.tarkovtacz.player.Loadout.pocketsStack(player);
             List<GridStore.Placement> placements = GridStore.load(pockets);
@@ -518,6 +500,13 @@ public final class MagSearch {
                 if (containerHasSpot(container, mag, isFreeing ? freeing.placementIndex() : -1)) return true;
             }
         }
+        // Stash/mail are a real return home now: with either available
+        // the swap need not abort even when DROP_OLD_MAG_IF_FULL is off.
+        if (com.nekoyukke.tarkovtacz.player.StashMail.stashEnabled()
+                && com.nekoyukke.tarkovtacz.player.StashMail.stashHasRoom(player, mag)) return true;
+        if (com.nekoyukke.tarkovtacz.player.StashMail.mailEnabled()
+                && com.nekoyukke.tarkovtacz.player.StashMail.mailCount(player)
+                    < com.nekoyukke.tarkovtacz.player.StashMail.MAX_MAIL_ENTRIES_HARD) return true;
         return false;
     }
 

@@ -1420,4 +1420,240 @@ class LogicTest {
         assertEquals(total, container.getTag().getList("tarkovtacz_grid",
             net.minecraft.nbt.Tag.TAG_COMPOUND).size()); // nothing dropped
     }
+
+    // ---------- stash / mail / pouch limit / SICC / offhand ----------
+    @Test void overflowDestinationStashThenMailThenDrop() {
+        var SM = com.nekoyukke.tarkovtacz.player.StashMail.class;
+        assertEquals(com.nekoyukke.tarkovtacz.player.StashMail.OverflowDest.STASH,
+            com.nekoyukke.tarkovtacz.player.StashMail.overflowDestination(true, true, true, 0));
+        // stash full -> mail
+        assertEquals(com.nekoyukke.tarkovtacz.player.StashMail.OverflowDest.MAIL,
+            com.nekoyukke.tarkovtacz.player.StashMail.overflowDestination(true, false, true, 0));
+        // stash disabled -> mail; mail over the soft limit still receives
+        assertEquals(com.nekoyukke.tarkovtacz.player.StashMail.OverflowDest.MAIL,
+            com.nekoyukke.tarkovtacz.player.StashMail.overflowDestination(false, false, true, 500));
+        // both disabled, or mail at the hard cap -> drop (documented)
+        assertEquals(com.nekoyukke.tarkovtacz.player.StashMail.OverflowDest.DROP,
+            com.nekoyukke.tarkovtacz.player.StashMail.overflowDestination(false, false, false, 0));
+        assertEquals(com.nekoyukke.tarkovtacz.player.StashMail.OverflowDest.DROP,
+            com.nekoyukke.tarkovtacz.player.StashMail.overflowDestination(true, false, true,
+                com.nekoyukke.tarkovtacz.player.StashMail.MAX_MAIL_ENTRIES_HARD));
+    }
+    @Test void mailSoftLimitAndExpiryAreKeepOnly() {
+        assertFalse(com.nekoyukke.tarkovtacz.player.StashMail.mailOverSoftLimit(200, 200));
+        assertTrue(com.nekoyukke.tarkovtacz.player.StashMail.mailOverSoftLimit(201, 200));
+        long day = 86_400_000L, now = 100 * day;
+        assertFalse(com.nekoyukke.tarkovtacz.player.StashMail.mailExpired(now - 30 * day, now, 0)); // 0 = never
+        assertFalse(com.nekoyukke.tarkovtacz.player.StashMail.mailExpired(now - 6 * day, now, 7));
+        assertTrue(com.nekoyukke.tarkovtacz.player.StashMail.mailExpired(now - 8 * day, now, 7));
+        assertFalse(com.nekoyukke.tarkovtacz.player.StashMail.mailExpired(0, now, 7)); // unknown time kept
+    }
+    @Test void pouchLimitExcess() {
+        assertEquals(0, com.nekoyukke.tarkovtacz.player.StashMail.pouchExcess(1, 1));
+        assertEquals(2, com.nekoyukke.tarkovtacz.player.StashMail.pouchExcess(3, 1));
+        assertEquals(0, com.nekoyukke.tarkovtacz.player.StashMail.pouchExcess(5, 0)); // 0 = unlimited
+    }
+    @Test void siccNestingRules() {
+        // carriedKind: 0 plain, 1 container, 2 pouch, 3 SICC, 4 shulker/bundle
+        assertTrue(Nesting.canPlace(Nesting.GridKind.POUCH, 3, true));   // SICC -> pouch
+        assertFalse(Nesting.canPlace(Nesting.GridKind.POUCH, 3, false)); // disabled
+        assertFalse(Nesting.canPlace(Nesting.GridKind.RIG, 3, true));
+        assertFalse(Nesting.canPlace(Nesting.GridKind.BACKPACK, 3, true));
+        assertFalse(Nesting.canPlace(Nesting.GridKind.POCKETS, 3, true));
+        assertFalse(Nesting.canPlace(Nesting.GridKind.SICC, 3, true));   // no case in case
+        assertTrue(Nesting.canPlace(Nesting.GridKind.STASH, 3, false));  // storage is fine
+        assertFalse(Nesting.canPlace(Nesting.GridKind.POUCH, 1, true));  // rig/backpack not in pouch
+        assertFalse(Nesting.canPlace(Nesting.GridKind.POUCH, 2, true));  // pouch not in pouch
+        assertTrue(Nesting.canPlace(Nesting.GridKind.STASH, 1, true));
+        assertTrue(Nesting.canPlace(Nesting.GridKind.STASH, 2, true));
+        assertFalse(Nesting.canPlace(Nesting.GridKind.POUCH, 4, true));  // shulker/bundle bypass
+        assertFalse(Nesting.canPlace(Nesting.GridKind.SICC, 4, true));
+        assertTrue(Nesting.canPlace(Nesting.GridKind.RIG, 4, true));     // legacy: allowed in rig
+        assertTrue(Nesting.canPlace(Nesting.GridKind.SICC, 0, true));    // plain items in case
+        assertTrue(Nesting.canPlace(Nesting.GridKind.POUCH, 0, true));
+    }
+    @Test void shulkerBundlePathDetection() {
+        assertTrue(Nesting.isShulkerOrBundlePath("shulker_box"));
+        assertTrue(Nesting.isShulkerOrBundlePath("red_shulker_box"));
+        assertTrue(Nesting.isShulkerOrBundlePath("bundle"));
+        assertFalse(Nesting.isShulkerOrBundlePath("backpack"));
+        assertFalse(Nesting.isShulkerOrBundlePath(null));
+    }
+    @Test void extractSecurePouchFromShulkerAndBundle() {
+        var pouchEntry = new net.minecraft.nbt.CompoundTag();
+        pouchEntry.putString("id", "tarkovtacz:secure_pouch");
+        pouchEntry.putByte("Count", (byte) 1);
+        pouchEntry.putByte("Slot", (byte) 3);
+        var stoneEntry = new net.minecraft.nbt.CompoundTag();
+        stoneEntry.putString("id", "minecraft:stone");
+        stoneEntry.putByte("Count", (byte) 5);
+        stoneEntry.putByte("Slot", (byte) 0);
+        // shulker box form
+        var shulker = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.SHULKER_BOX);
+        var items = new net.minecraft.nbt.ListTag();
+        items.add(stoneEntry.copy()); items.add(pouchEntry.copy());
+        var be = new net.minecraft.nbt.CompoundTag();
+        be.put("Items", items);
+        shulker.getOrCreateTag().put("BlockEntityTag", be);
+        var out = Nesting.extractSecurePouches(shulker);
+        assertEquals(1, out.size());
+        assertEquals("tarkovtacz:secure_pouch", out.get(0).getString("id"));
+        assertFalse(out.get(0).contains("Slot"));
+        var left = shulker.getTag().getCompound("BlockEntityTag")
+            .getList("Items", net.minecraft.nbt.Tag.TAG_COMPOUND);
+        assertEquals(1, left.size()); // stone stays
+        assertEquals("minecraft:stone", left.getCompound(0).getString("id"));
+        // bundle form
+        var bundle = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.BUNDLE);
+        var bItems = new net.minecraft.nbt.ListTag();
+        bItems.add(pouchEntry.copy());
+        bundle.getOrCreateTag().put("Items", bItems);
+        assertEquals(1, Nesting.extractSecurePouches(bundle).size());
+        assertFalse(bundle.getTag().contains("Items")); // emptied tag dropped
+        // plain items untouched
+        var paper = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.PAPER);
+        assertTrue(Nesting.extractSecurePouches(paper).isEmpty());
+    }
+    @Test void offhandGunRule() {
+        assertFalse(Loadout.fitsOffhand(true, false));  // gun, banned
+        assertTrue(Loadout.fitsOffhand(true, true));    // gun, allowed by config
+        assertTrue(Loadout.fitsOffhand(false, false));  // non-gun always fits
+    }
+    @Test void siccCaseNotEquippableAndDefaultSizes() throws Exception {
+        assertNull(ContainerItem.equipKindOf("sicc_case", false));
+        assertNull(ContainerItem.equipKindOf("secure_pouch", true));
+        assertEquals("rig", ContainerItem.equipKindOf("chest_rig", false));
+        String json = java.nio.file.Files.readString(java.nio.file.Path.of(
+            "src/main/resources/assets/tarkovtacz/item_sizes_default.json"));
+        assertTrue(json.contains("\"stash\""));
+        assertTrue(json.contains("\"sicc_case\""));
+        // recipe + model exist and the recipe does not consume a pouch/case
+        String recipe = java.nio.file.Files.readString(java.nio.file.Path.of(
+            "src/main/resources/data/tarkovtacz/recipes/sicc_case.json"));
+        assertTrue(recipe.contains("tarkovtacz:sicc_case"));
+        assertFalse(recipe.contains("secure_pouch"));
+        assertTrue(java.nio.file.Files.exists(java.nio.file.Path.of(
+            "src/main/resources/assets/tarkovtacz/models/item/sicc_case.json")));
+        assertTrue(java.nio.file.Files.exists(java.nio.file.Path.of(
+            "src/main/resources/assets/tarkovtacz/textures/item/sicc_case.png")));
+    }
+
+    // ---------- v1.7.0 semantics ----------
+    @Test void shiftAndSortingDestinationOrder() {
+        // 2B: grids first, hotbar last-but-one, mail last (no overflow
+        // section: main inventory is internal staging only)
+        assertEquals(List.of(Loadout.ShiftDest.POCKETS, Loadout.ShiftDest.RIG,
+                Loadout.ShiftDest.BACKPACK, Loadout.ShiftDest.POUCH, Loadout.ShiftDest.STASH,
+                Loadout.ShiftDest.HOTBAR, Loadout.ShiftDest.MAIL),
+            Loadout.shiftDestinationOrder());
+        // 1B: sorting mirrors shift, minus pouch auto-filing; stash/mail
+        // are the homeless last resort
+        assertEquals(List.of(Loadout.ShiftDest.POCKETS, Loadout.ShiftDest.RIG,
+                Loadout.ShiftDest.BACKPACK, Loadout.ShiftDest.HOTBAR,
+                Loadout.ShiftDest.STASH, Loadout.ShiftDest.MAIL),
+            Loadout.sortingDestinationOrder());
+    }
+    @Test void oldMagazineReturnOrder() {
+        // 3B: inventory -> pockets -> equipped -> carried -> offhand -> overflow
+        assertEquals(List.of(MagSearch.ReturnDest.INVENTORY, MagSearch.ReturnDest.POCKETS,
+                MagSearch.ReturnDest.EQUIPPED, MagSearch.ReturnDest.CARRIED,
+                MagSearch.ReturnDest.OFFHAND, MagSearch.ReturnDest.OVERFLOW),
+            MagSearch.returnOrder());
+    }
+    @Test void containerDimsClampedToScreenSafeCap() {
+        // 8A: 32x32 config clamps to 16x12
+        assertNull(ItemSizeConfig.replaceFromJson(
+            "{\"containers\":{\"backpack\":[32,32],\"chest_rig\":\"99x1\",\"secure_pouch\":[4,3]}}"));
+        assertArrayEquals(new int[]{16, 12}, ItemSizeConfig.container("backpack"));
+        assertArrayEquals(new int[]{16, 1}, ItemSizeConfig.container("chest_rig"));
+        assertArrayEquals(new int[]{4, 3}, ItemSizeConfig.container("secure_pouch"));
+        assertNull(ItemSizeConfig.replaceFromJson(ItemSizeConfig.defaultJson()));
+    }
+    @Test void disabledCaliberDoesNotReviveGeneric() {
+        // 16B: "types": [] disables the caliber; unknown calibers keep generic five
+        String custom = "{\"version\":3,\"calibers\":{"
+            + "\"556x45\":{\"label\":\"5.56x45mm\",\"types\":[]},"
+            + "\"9x19\":{\"types\":[{\"id\":\"pst\",\"name\":\"PST\",\"type\":\"fmj\",\"representative\":true}]}}}";
+        assertNull(AmmoTypes.replaceFromJson(custom));
+        assertTrue(AmmoTypes.isDisabled("tacz:556x45"));
+        assertTrue(AmmoTypes.isDisabled("eft:556x45_m855"));
+        assertTrue(AmmoTypes.typesFor("tacz:556x45").isEmpty());
+        assertNull(AmmoTypes.representativeOrNull("tacz:556x45", AmmoType.FMJ));
+        assertEquals("", AmmoTypes.resolve("tacz:556x45", "m855", AmmoType.FMJ).id());
+        assertEquals(1.0, AmmoTypes.resolve("tacz:556x45", null, AmmoType.FMJ).damage());
+        assertFalse(AmmoTypes.isDisabled("tacz:9mm"));
+        assertEquals(1, AmmoTypes.typesFor("tacz:9mm").size());
+        assertEquals(5, AmmoTypes.typesFor("pack:weirdcal").size()); // unknown: generic five
+        // disabled entry survives canonical serialization (client sync)
+        String synced = AmmoTypes.sourceJson();
+        assertTrue(synced.contains("\"556x45\""));
+        assertNull(AmmoTypes.replaceFromJson(synced));
+        assertTrue(AmmoTypes.isDisabled("tacz:556x45"));
+        loadDefaults();
+        assertFalse(AmmoTypes.isDisabled("tacz:556x45"));
+    }
+    @Test void allCalibersDisabledIsValidTable() {
+        assertNull(AmmoTypes.replaceFromJson(
+            "{\"version\":3,\"calibers\":{\"556x45\":{\"types\":[]}}}"));
+        assertTrue(AmmoTypes.all().isEmpty());
+        assertTrue(AmmoTypes.isDisabled("tacz:556x45"));
+        loadDefaults();
+    }
+    @Test void rightClickSplitAmounts() {
+        // 19B: half take (ceil), one place, never past max
+        assertEquals(0, GridMath.splitHalf(0));
+        assertEquals(1, GridMath.splitHalf(1));
+        assertEquals(1, GridMath.splitHalf(2));
+        assertEquals(2, GridMath.splitHalf(3));
+        assertEquals(32, GridMath.splitHalf(64));
+        assertEquals(1, GridMath.placeOneAmount(64, 0, 64));
+        assertEquals(1, GridMath.placeOneAmount(64, 63, 64));
+        assertEquals(0, GridMath.placeOneAmount(64, 64, 64));
+        assertEquals(0, GridMath.placeOneAmount(0, 0, 64));
+    }
+    @Test void internalCapacityCeiling() {
+        // 13A: base + chamber; extended only when attachments allowed
+        assertEquals(9, Events.internalCapTotal(8, 12, true, 1));
+        assertEquals(13, Events.internalCapTotal(8, 12, false, 1));
+        assertEquals(8, Events.internalCapTotal(8, 0, false, 0));
+        assertEquals(1, Events.internalCapTotal(0, 0, true, 5)); // chamber clamped
+        assertEquals(0, Events.internalCapTotal(-3, -1, false, 0));
+    }
+    @Test void bleedFractureRollThresholds() {
+        // 27C: below threshold never rolls; 0 = legacy always-roll
+        assertFalse(BodyHealth.rollAllowed(0.5f, 1.0));
+        assertTrue(BodyHealth.rollAllowed(1.0f, 1.0));
+        assertTrue(BodyHealth.rollAllowed(0.5f, 0));
+        assertFalse(BodyHealth.rollAllowed(0f, 0));
+        assertTrue(BodyHealth.rollAllowed(2f, Double.NaN));
+        // end-to-end: chance 1.0 but damage below threshold -> no bleed/fracture
+        var body = new BodyHealth();
+        body.applyDamage(BodyHealth.Part.LEG_L, 2f, BodyHealth.DamageKind.GUNSHOT,
+            new Random(1), 1.0, 1.0, 1.0, 1.0, 4.0, 4.0);
+        assertEquals(BodyHealth.BleedLevel.NONE, body.bleedLevel(BodyHealth.Part.LEG_L));
+        assertFalse(body.isFractured(BodyHealth.Part.LEG_L));
+        body.applyDamage(BodyHealth.Part.LEG_L, 8f, BodyHealth.DamageKind.GUNSHOT,
+            new Random(1), 1.0, 1.0, 1.0, 1.0, 4.0, 4.0);
+        assertEquals(BodyHealth.BleedLevel.HEAVY, body.bleedLevel(BodyHealth.Part.LEG_L));
+        assertTrue(body.isFractured(BodyHealth.Part.LEG_L));
+    }
+    @Test void loadoutTabVisibility() {
+        // centre panel tabs gate rig/backpack, stash, mail; pockets,
+        // pouch and equip slots are always visible
+        assertTrue(LoadoutMenu.sectionVisibleInTab(LoadoutMenu.SECTION_RIG, LoadoutMenu.TAB_GEAR));
+        assertFalse(LoadoutMenu.sectionVisibleInTab(LoadoutMenu.SECTION_RIG, LoadoutMenu.TAB_STASH));
+        assertFalse(LoadoutMenu.sectionVisibleInTab(LoadoutMenu.SECTION_BACKPACK, LoadoutMenu.TAB_MAIL));
+        assertTrue(LoadoutMenu.sectionVisibleInTab(LoadoutMenu.SECTION_STASH, LoadoutMenu.TAB_STASH));
+        assertFalse(LoadoutMenu.sectionVisibleInTab(LoadoutMenu.SECTION_STASH, LoadoutMenu.TAB_GEAR));
+        assertTrue(LoadoutMenu.sectionVisibleInTab(LoadoutMenu.SECTION_MAIL, LoadoutMenu.TAB_MAIL));
+        assertFalse(LoadoutMenu.sectionVisibleInTab(LoadoutMenu.SECTION_MAIL, LoadoutMenu.TAB_GEAR));
+        for (int tab = 0; tab < 3; tab++) {
+            assertTrue(LoadoutMenu.sectionVisibleInTab(LoadoutMenu.SECTION_POCKETS, tab));
+            assertTrue(LoadoutMenu.sectionVisibleInTab(LoadoutMenu.SECTION_POUCH, tab));
+            assertTrue(LoadoutMenu.sectionVisibleInTab(LoadoutMenu.SECTION_EQUIP, tab));
+        }
+        assertEquals(LoadoutMenu.TAB_GEAR, LoadoutMenu.defaultTab(true, true, true));
+        assertEquals(LoadoutMenu.TAB_STASH, LoadoutMenu.defaultTab(false, true, true));
+        assertEquals(LoadoutMenu.TAB_MAIL, LoadoutMenu.defaultTab(false, false, true));
+    }
 }

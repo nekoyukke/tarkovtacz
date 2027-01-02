@@ -50,6 +50,27 @@ public final class Loadout {
         try { return Config.ENABLE_WEAPON_SLOTS.get(); }
         catch (RuntimeException e) { return false; }
     }
+    /** Loadout screen access: overhaul, or stash/mail alone (their UI
+     *  lives in the loadout screen; pockets/sorting still need overhaul). */
+    public static boolean loadoutUiEnabled() {
+        if (com.nekoyukke.tarkovtacz.net.Net.useSyncedConfig())
+            return com.nekoyukke.tarkovtacz.net.Net.clientInventoryOverhaul
+                || com.nekoyukke.tarkovtacz.net.Net.clientEnableStash
+                || com.nekoyukke.tarkovtacz.net.Net.clientEnableMail;
+        return overhaulEnabled() || StashMail.stashEnabled() || StashMail.mailEnabled();
+    }
+    /** Pure offhand rule: guns only when config allows them there. */
+    public static boolean fitsOffhand(boolean stackIsGun, boolean allowGuns) {
+        return allowGuns || !stackIsGun;
+    }
+    public static boolean fitsOffhand(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return true;
+        if (com.nekoyukke.tarkovtacz.net.Net.useSyncedConfig())
+            return fitsOffhand(isGun(stack),
+                com.nekoyukke.tarkovtacz.net.Net.clientOffhandAllowGuns);
+        try { return fitsOffhand(isGun(stack), Config.OFFHAND_ALLOW_GUNS.get()); }
+        catch (RuntimeException e) { return true; } // config not loaded: do not confiscate
+    }
 
     // ---------- weapon / quick slot rules (pure, config-fed) ----------
 
@@ -117,6 +138,25 @@ public final class Loadout {
         catch (RuntimeException e) { return true; }
     }
     public static boolean isWeaponSlot(int invSlot) { return invSlot >= 0 && invSlot <= SIDEARM; }
+
+    /** Shift-click / sorting destinations in priority order (v1.7.0):
+     *  grids first (pockets -> rig -> backpack -> pouch -> stash), then
+     *  the fitting hotbar slot (weapon slot for a gun, quick slot for
+     *  the rest), then mail as the last resort. There is no overflow
+     *  section any more: the vanilla main inventory is only an internal
+     *  staging area that sorting empties into grids/hotbar/stash/mail.
+     *  Sorting mirrors shift-click minus the pouch (automatic filing
+     *  must never park items in death-keep storage); stash/mail are
+     *  its last resort so homeless items stay visible there. */
+    public enum ShiftDest { POCKETS, RIG, BACKPACK, POUCH, STASH, HOTBAR, MAIL }
+    public static List<ShiftDest> shiftDestinationOrder() {
+        return List.of(ShiftDest.POCKETS, ShiftDest.RIG, ShiftDest.BACKPACK,
+            ShiftDest.POUCH, ShiftDest.STASH, ShiftDest.HOTBAR, ShiftDest.MAIL);
+    }
+    public static List<ShiftDest> sortingDestinationOrder() {
+        return List.of(ShiftDest.POCKETS, ShiftDest.RIG, ShiftDest.BACKPACK,
+            ShiftDest.HOTBAR, ShiftDest.STASH, ShiftDest.MAIL);
+    }
     public static boolean isQuickSlot(int invSlot) { return invSlot >= QUICK_FIRST && invSlot <= QUICK_LAST; }
 
     /** May this stack sit in this vanilla inventory slot (0-35) under the
@@ -163,9 +203,9 @@ public final class Loadout {
         }
         return cap;
     }
-    /** Overflow-only variant (main inventory 9-35), for shift-click-out. */
-    public static int addToOverflow(Player player, ItemStack stack, int excludeSlot) {
-        return addToRange(player, stack, MAIN_FIRST, MAIN_LAST, excludeSlot, false);
+    /** Hotbar-only variant (weapon/quick slots, rules respected). */
+    public static int addToHotbar(Player player, ItemStack stack, int excludeSlot) {
+        return addToRange(player, stack, 0, QUICK_LAST, excludeSlot, true);
     }
     private static int addToRange(Player player, ItemStack stack, int first, int last,
                                   int excludeSlot, boolean respectSlots) {

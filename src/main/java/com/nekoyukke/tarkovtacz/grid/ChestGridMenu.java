@@ -200,6 +200,13 @@ public class ChestGridMenu extends AbstractContainerMenu {
     @Override public void clicked(int slotId, int button, ClickType type, Player p) {
         if (slotId >= 0 && slotId < containerSize) return;
         if (type == ClickType.SWAP && !p.level().isClientSide
+                && slotId >= containerSize && slotId < slots.size() && button == 40) {
+            Slot slot = slots.get(slotId);
+            if (!com.nekoyukke.tarkovtacz.player.Loadout.fitsOffhand(slot.getItem())) return;
+            ItemStack off = p.getInventory().getItem(40);
+            if (!off.isEmpty() && !slot.mayPlace(off)) return;
+        }
+        if (type == ClickType.SWAP && !p.level().isClientSide
                 && slotId >= containerSize && slotId < slots.size() && button >= 0 && button <= 8) {
             Slot slot = slots.get(slotId);
             ItemStack hotbarStack = p.getInventory().getItem(button);
@@ -481,7 +488,7 @@ public class ChestGridMenu extends AbstractContainerMenu {
      * not an item, so the no-nesting rule does not apply here. Vanilla
      * canPlaceItem still applies (no shulker box inside a shulker box).
      */
-    public void handleChestClick(int cellX, int cellY, boolean shift) {
+    public void handleChestClick(int cellX, int cellY, boolean shift, int button) {
         if (player.level().isClientSide || !player.isAlive() || player.isSpectator()) return;
         if (!stillValid(player)) return;
         validateContents();
@@ -489,6 +496,34 @@ public class ChestGridMenu extends AbstractContainerMenu {
         if (cellX < 0 || cellX >= cols || cellY < 0 || cellY >= rows + STRIP_ROWS) return;
         int hit = hitSlot(cellX, cellY);
         ItemStack carried = getCarried();
+        if (button == 1) {
+            // Right-click split only (v1.7.0): half take from a revealed
+            // stack / one place (merging into revealed stacks first).
+            if (carried.isEmpty() && hit >= 0 && revealed[hit]) {
+                ItemStack target = container.getItem(hit);
+                int take = GridMath.splitHalf(target.getCount());
+                if (take <= 0) return;
+                ItemStack taken = container.removeItem(hit, take);
+                setCarried(taken);
+                if (!container.getItem(hit).isEmpty()) markRevealed(hit);
+                container.setChanged();
+            } else if (!carried.isEmpty() && hit >= 0 && revealed[hit]
+                    && ItemStack.isSameItemSameTags(container.getItem(hit), carried)
+                    && container.canPlaceItem(hit, carried)) {
+                ItemStack target = container.getItem(hit);
+                int cap = Math.min(target.getMaxStackSize(), container.getMaxStackSize());
+                int add = GridMath.placeOneAmount(carried.getCount(), target.getCount(), cap);
+                if (add > 0) {
+                    target.grow(add); carried.shrink(add);
+                    if (carried.isEmpty()) setCarried(ItemStack.EMPTY);
+                    markRevealed(hit);
+                    container.setChanged();
+                }
+            } else if (!carried.isEmpty()) {
+                putCarried(carried, 1);
+            }
+            return;
+        }
         if (shift) {
             if (hit >= 0 && revealed[hit]) takeToInventory(hit);
             return;
@@ -555,19 +590,35 @@ public class ChestGridMenu extends AbstractContainerMenu {
         if (stack.getCount() != before || stack.isEmpty()) container.setChanged();
     }
 
-    /** Insert carried into empty slots in max-stack chunks (an over-max
-     *  stack in one slot would wrap the byte count on container save).
-     *  Remainder stays on the cursor. @return true if fully inserted. */
-    private boolean putCarried(ItemStack carried) {
+    /** Insert carried (at most maxMove, -1 = all): merge into revealed
+     *  same-item stacks first (v1.7.0; merging into an unsearched stack
+     *  would leak its presence), then empty slots in max-stack chunks
+     *  (an over-max stack in one slot would wrap the byte count on
+     *  container save). Remainder stays on the cursor. */
+    private boolean putCarried(ItemStack carried) { return putCarried(carried, -1); }
+    private boolean putCarried(ItemStack carried, int maxMove) {
         int cap = Math.max(1, Math.min(carried.getMaxStackSize(), container.getMaxStackSize()));
+        int budget = maxMove < 0 ? carried.getCount() : Math.min(maxMove, carried.getCount());
         boolean moved = false;
-        for (int i = 0; i < containerSize && !carried.isEmpty(); i++) {
+        for (int i = 0; i < containerSize && budget > 0; i++) {
+            if (!revealed[i]) continue;
+            ItemStack target = container.getItem(i);
+            if (target.isEmpty() || !ItemStack.isSameItemSameTags(target, carried)
+                    || !container.canPlaceItem(i, carried)) continue;
+            int add = Math.min(budget, cap - target.getCount());
+            if (add > 0) {
+                target.grow(add); carried.shrink(add); budget -= add;
+                markRevealed(i);
+                moved = true;
+            }
+        }
+        for (int i = 0; i < containerSize && budget > 0; i++) {
             if (!container.getItem(i).isEmpty() || !container.canPlaceItem(i, carried)) continue;
-            int put = Math.min(carried.getCount(), cap);
+            int put = Math.min(budget, cap);
             ItemStack chunk = carried.copy(); chunk.setCount(put);
             container.setItem(i, chunk);
             markRevealed(i);
-            carried.shrink(put);
+            carried.shrink(put); budget -= put;
             moved = true;
         }
         if (moved) {

@@ -8,8 +8,8 @@ import java.util.*;
 public final class GridStore {
     private GridStore() {}
     /** Cap on placements parsed into live ItemStacks. Config containers can
-     *  be up to 32x32 (ItemSizeConfig.MAX_CONTAINER_DIM), so a legit grid can
-     *  hold 1024 1x1 placements; the cap matches that. Entries beyond the cap
+     *  be up to 16x12 (ItemSizeConfig container caps), and legacy grids
+     *  could be 32x32, so a legit grid can hold 1024 1x1 placements. Entries beyond the cap
      *  (crafted NBT) are kept as raw placements and written back untouched,
      *  so load->save never silently drops contents. */
     public static final int MAX_PLACEMENTS = 1024;
@@ -163,10 +163,18 @@ public final class GridStore {
         for (Placement p : placements) { int[] s = ItemSizes.sizeOf(p.stack); out.add(GridMath.rect(p.x, p.y, s[0], s[1], p.rotated)); }
         return out;
     }
-    /** Try to insert whole stack (merge first, then auto-place). Returns leftover count. */
+    /** Try to insert whole stack (merge first, then auto-place). Returns leftover count.
+     *  Legacy entry point: no container nesting at all. */
     public static int insert(ItemStack container, int cols, int rows, ItemStack stack) {
+        return insert(container, cols, rows, stack, Nesting.GridKind.OTHER, false);
+    }
+    /** Insert with the nesting rules for the target grid kind: SICC case
+     *  into the pouch, containers into the stash, shulker/bundle never
+     *  into pouch/case (see Nesting). Returns leftover count. */
+    public static int insert(ItemStack container, int cols, int rows, ItemStack stack,
+                             Nesting.GridKind target, boolean siccEnabled) {
         if (stack.isEmpty()) return 0;
-        if (stack.getItem() instanceof com.nekoyukke.tarkovtacz.item.ContainerItem) return stack.getCount(); // no nesting, any path
+        if (!Nesting.canPlaceInGrid(target, stack, siccEnabled)) return stack.getCount();
         List<Placement> placements = load(container);
         int remaining = stack.getCount();
         for (Placement p : placements) {

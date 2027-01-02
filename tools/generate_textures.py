@@ -113,6 +113,31 @@ SPRITES = {
             "................",
         ],
     ),
+    # SICC case: hard document case, gold latch, fits inside the pouch.
+    "sicc_case": (
+        {
+            "K": "#1d1f22", "L": "#4a5058", "M": "#33383f", "D": "#262a30",
+            "G": "#c9973f", "g": "#e8c268", "R": "#8a2f2a",
+        },
+        [
+            "................",
+            ".....KKKKKK.....",
+            "....K......K....",
+            "..KKKKKKKKKKKK..",
+            "..KLLMMMMMMDDK..",
+            "..KLMMMMMMMMDK..",
+            "..KMMMMGGMMMMK..",
+            "..KMMMMGgMMMMK..",
+            "..KKKKKKKKKKKK..",
+            "..KMMMMMMMMMDK..",
+            "..KMMRRMMMMMDK..",
+            "..KMMRRMMMMMDK..",
+            "..KMMMMMMMMMDK..",
+            "..KDDDDDDDDDDK..",
+            "...KKKKKKKKKK...",
+            "................",
+        ],
+    ),
     "magazine": (
         {
             "K": "#202226", "L": "#8a939e", "M": "#565e68", "D": "#363c44",

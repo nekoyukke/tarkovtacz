@@ -59,6 +59,24 @@ public final class MedicalItems {
         p.displayClientMessage(Component.translatable(key, args), true);
     }
 
+    /** True for this mod's medical items (bandage/tourniquet/splint/
+     *  painkiller/medkit/CMS). */
+    public static boolean isMedical(ItemStack stack) {
+        return stack != null && !stack.isEmpty() && stack.getItem() instanceof MedicalItem;
+    }
+    /**
+     * Cancel an in-progress treatment. Nothing is consumed at use start
+     * (effect + item/pool/uses are spent in finishUsingItem only), so
+     * stopping the use is a clean cancel with no refund bookkeeping.
+     * Returns true when a medical use was actually cancelled.
+     */
+    public static boolean cancelUse(Player player) {
+        if (player == null || !player.isUsingItem() || !isMedical(player.getUseItem()))
+            return false;
+        player.stopUsingItem();
+        return true;
+    }
+
     private abstract static class MedicalItem extends Item {
         protected MedicalItem(int stackSize) { super(new Item.Properties().stacksTo(stackSize)); }
 

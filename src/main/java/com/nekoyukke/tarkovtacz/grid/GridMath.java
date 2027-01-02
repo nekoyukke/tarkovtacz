@@ -102,6 +102,17 @@ public final class GridMath {
         }
         return null;
     }
+    /** Right-click half take (vanilla convention): ceil(count/2), 0 for empty. */
+    public static int splitHalf(int count) {
+        return count <= 0 ? 0 : (count + 1) / 2;
+    }
+    /** Right-click one-place: how many of carried may land on a target
+     *  stack (targetCount 0 = empty cell): at most 1, never past max. */
+    public static int placeOneAmount(int carriedCount, int targetCount, int maxStack) {
+        if (carriedCount <= 0) return 0;
+        int cap = Math.max(1, maxStack);
+        return Math.min(1, Math.max(0, cap - Math.max(0, targetCount)));
+    }
     /** @return {x,y,rotated?1:0} or null */
     public static int[] findSpot(int cols, int rows, List<Rect> occupied, int w, int h) {
         if (!validGrid(cols, rows)) return null;

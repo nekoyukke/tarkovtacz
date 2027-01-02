@@ -33,7 +33,8 @@ public class GridMenu extends AbstractContainerMenu {
     }
     public GridMenu(int id, Inventory inv, InteractionHand hand, UUID uuid, int cols, int rows, int equipOrdinal) {
         super(TarkovTacz.GRID_MENU.get(), id);
-        this.cols = Math.max(1, Math.min(32, cols)); this.rows = Math.max(1, Math.min(32, rows));
+        this.cols = Math.max(1, Math.min(ItemSizeConfig.MAX_CONTAINER_COLS, cols));
+        this.rows = Math.max(1, Math.min(ItemSizeConfig.MAX_CONTAINER_ROWS, rows));
         this.containerUuid = uuid; this.player = inv.player;
         this.equipOrdinal = equipOrdinal;
         if (equipOrdinal >= 0 && !inv.player.level().isClientSide) {
@@ -47,7 +48,7 @@ public class GridMenu extends AbstractContainerMenu {
             equipBaseline = snapshotOf(com.nekoyukke.tarkovtacz.player.PlayerData.get(player,
                 com.nekoyukke.tarkovtacz.player.PlayerData.EquipSlot.values()[equipOrdinal]));
         }
-        int invY = GRID_Y + rows * CELL + 14;
+        int invY = GRID_Y + this.rows * CELL + 14;
         for (int r = 0; r < 3; r++) for (int c = 0; c < 9; c++)
             addSlot(new GridSlot(inv, c + r * 9 + 9, GRID_X + c * CELL, invY + r * CELL));
         for (int c = 0; c < 9; c++) addSlot(new GridSlot(inv, c, GRID_X + c * CELL, invY + 58));
@@ -130,11 +131,14 @@ public class GridMenu extends AbstractContainerMenu {
         Slot slot = slots.get(index);
         if (slot == null || !slot.hasItem()) return ItemStack.EMPTY;
         ItemStack stack = slot.getItem();
-        if (stack.getItem() instanceof ContainerItem) return ItemStack.EMPTY;
         ItemStack container = containerStack();
         if (container.isEmpty()) return ItemStack.EMPTY;
+        // Nesting: only a SICC case may enter (and only into the pouch).
+        if (!Nesting.canPlaceInGrid(Nesting.kindOfContainer(container), stack, Nesting.siccEnabled()))
+            return ItemStack.EMPTY;
         sanitize(container);
-        int leftover = GridStore.insert(container, cols, rows, stack);
+        int leftover = GridStore.insert(container, cols, rows, stack,
+            Nesting.kindOfContainer(container), Nesting.siccEnabled());
         if (leftover == stack.getCount()) return ItemStack.EMPTY;
         if (leftover == 0) slot.set(ItemStack.EMPTY); else stack.setCount(leftover);
         slot.setChanged();
@@ -150,12 +154,12 @@ public class GridMenu extends AbstractContainerMenu {
         // giveOrDrop splits over-max stacks; a raw drop of count>127 would
         // wrap the byte count in the item entity NBT and vanish.
         boolean changed = GridStore.sanitize(container, cols, rows,
-            stack -> TarkovTacz.giveOrDrop(player, stack));
+            stack -> com.nekoyukke.tarkovtacz.Events.giveOrOverflow(player, stack));
         if (changed) player.getInventory().setChanged();
     }
 
-    public void handleGridClick(ServerPlayerAccessor sp, int cellX, int cellY, boolean rotated, boolean shift) { handleGridClickInner(cellX, cellY, rotated, shift); persistEquipped(); }
-    private void handleGridClickInner(int cellX, int cellY, boolean rotated, boolean shift) {
+    public void handleGridClick(ServerPlayerAccessor sp, int cellX, int cellY, boolean rotated, boolean shift, int button) { handleGridClickInner(cellX, cellY, rotated, shift, button); persistEquipped(); }
+    private void handleGridClickInner(int cellX, int cellY, boolean rotated, boolean shift, int button) {
         if (!player.isAlive() || player.isSpectator()) return;
         if (!equipInSync()) return; // reload/swap changed the worn container: do not act on the stale copy
         ItemStack container = containerStack();
@@ -168,6 +172,43 @@ public class GridMenu extends AbstractContainerMenu {
         for (int i = 0; i < rects.size(); i++) if (rects.get(i).contains(cellX, cellY)) { hit = i; break; }
         ItemStack carried = getCarried();
         if (hit >= 0 && placements.get(hit).isRaw()) return; // unknown item: preserved, not takeable
+        if (button == 1) {
+            // Right-click split only (v1.7.0): half take / one place.
+            // No swap, no drag distribution.
+            if (carried.isEmpty() && hit >= 0) {
+                ItemStack target = placements.get(hit).stack;
+                int take = GridMath.splitHalf(target.getCount());
+                if (take <= 0) return;
+                ItemStack taken = target.copy(); taken.setCount(take);
+                target.shrink(take);
+                if (target.isEmpty()) placements.remove(hit);
+                setCarried(taken);
+                GridStore.save(container, placements);
+            } else if (!carried.isEmpty() && hit >= 0
+                    && ItemStack.isSameItemSameTags(placements.get(hit).stack, carried)) {
+                ItemStack target = placements.get(hit).stack;
+                int add = GridMath.placeOneAmount(carried.getCount(), target.getCount(),
+                    target.getMaxStackSize());
+                if (add > 0) {
+                    target.grow(add); carried.shrink(add);
+                    if (carried.isEmpty()) setCarried(ItemStack.EMPTY);
+                    GridStore.save(container, placements);
+                }
+            } else if (!carried.isEmpty() && hit < 0) {
+                if (!Nesting.canPlaceInGrid(Nesting.kindOfContainer(container), carried, Nesting.siccEnabled()))
+                    return;
+                int[] size = ItemSizes.sizeOf(carried);
+                GridMath.Rect cand = GridMath.rect(cellX, cellY, size[0], size[1], rotated);
+                if (GridMath.canPlace(cols, rows, rects, cand, -1)) {
+                    ItemStack placed = carried.copy(); placed.setCount(1);
+                    placements.add(new GridStore.Placement(placed, cellX, cellY, rotated));
+                    carried.shrink(1);
+                    if (carried.isEmpty()) setCarried(ItemStack.EMPTY);
+                    GridStore.save(container, placements);
+                }
+            }
+            return;
+        }
         if (shift) {
             if (hit >= 0) {
                 ItemStack moving = placements.get(hit).stack;
@@ -194,7 +235,10 @@ public class GridMenu extends AbstractContainerMenu {
             return;
         }
         if (!carried.isEmpty()) {
-            if (carried.getItem() instanceof ContainerItem) return; // no nesting
+            // Nesting: only SICC case -> secure pouch; shulker/bundle
+            // never into pouch/case (capacity/death-keep bypass).
+            if (!Nesting.canPlaceInGrid(Nesting.kindOfContainer(container), carried, Nesting.siccEnabled()))
+                return;
             int[] size = ItemSizes.sizeOf(carried);
             GridMath.Rect cand = GridMath.rect(cellX, cellY, size[0], size[1], rotated);
             if (hit >= 0) {
@@ -242,6 +286,13 @@ public class GridMenu extends AbstractContainerMenu {
     @Override public void clicked(int slotId, int button, ClickType type, Player p) {
         if (slotId == slots.size() - 1) return; // equip sync slot is display-only
         if (!p.level().isClientSide && !equipInSync()) return; // stale menu: no vanilla moves either
+        if (type == ClickType.SWAP && !p.level().isClientSide
+                && slotId >= 0 && slotId < slots.size() - 1 && button == 40) {
+            Slot slot = slots.get(slotId);
+            if (!com.nekoyukke.tarkovtacz.player.Loadout.fitsOffhand(slot.getItem())) return;
+            ItemStack off = p.getInventory().getItem(40);
+            if (!off.isEmpty() && !slot.mayPlace(off)) return;
+        }
         if (type == ClickType.SWAP && !p.level().isClientSide
                 && slotId >= 0 && slotId < slots.size() - 1 && button >= 0 && button <= 8) {
             Slot slot = slots.get(slotId);

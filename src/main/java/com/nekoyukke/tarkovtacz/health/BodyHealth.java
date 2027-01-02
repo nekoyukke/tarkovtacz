@@ -310,17 +310,35 @@ public final class BodyHealth {
      * Fresh wounds re-bleed more easily (chance x1.5, EFT). Fracture
      * only on limbs; a blacked-out limb always counts as fractured.
      */
+    /** Status-roll gate (v1.7.0): hits below the threshold never roll.
+     *  Threshold <= 0 means every positive hit rolls (legacy behavior). */
+    public static boolean rollAllowed(float amount, double minDamage) {
+        if (!(amount > 0)) return false;
+        if (Double.isNaN(minDamage) || minDamage <= 0) return true;
+        return amount >= minDamage;
+    }
     public DamageResult applyDamage(Part part, float amount, DamageKind kind, Random rng,
                                     double bleedChance, double fractureChance,
                                     double heavyChance, double spreadMultiplier) {
+        return applyDamage(part, amount, kind, rng, bleedChance, fractureChance,
+            heavyChance, spreadMultiplier, 0, 0);
+    }
+    /** As above, with bleed/fracture minimum-damage thresholds (limb HP). */
+    public DamageResult applyDamage(Part part, float amount, DamageKind kind, Random rng,
+                                    double bleedChance, double fractureChance,
+                                    double heavyChance, double spreadMultiplier,
+                                    double bleedMinDamage, double fractureMinDamage) {
         DamageResult r = applyDamage(part, amount, spreadMultiplier);
         if (part != null && amount > 0 && rng != null) {
-            double bc = bleedChance * (hasFreshWound(part) ? 1.5 : 1.0);
-            if (rng.nextDouble() < bc) {
-                int level = rng.nextDouble() < heavyChance ? 2 : 1;
-                if (level > bleedLevel[part.ordinal()]) bleedLevel[part.ordinal()] = level;
+            if (rollAllowed(amount, bleedMinDamage)) {
+                double bc = bleedChance * (hasFreshWound(part) ? 1.5 : 1.0);
+                if (rng.nextDouble() < bc) {
+                    int level = rng.nextDouble() < heavyChance ? 2 : 1;
+                    if (level > bleedLevel[part.ordinal()]) bleedLevel[part.ordinal()] = level;
+                }
             }
-            if (part.isLimb() && rng.nextDouble() < fractureChance) fractured[part.ordinal()] = true;
+            if (part.isLimb() && rollAllowed(amount, fractureMinDamage)
+                    && rng.nextDouble() < fractureChance) fractured[part.ordinal()] = true;
         }
         if (part != null && part.isLimb() && isBlackedOut(part)) fractured[part.ordinal()] = true;
         return r;

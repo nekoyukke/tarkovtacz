@@ -7,6 +7,7 @@ import com.nekoyukke.tarkovtacz.item.*;
 import com.nekoyukke.tarkovtacz.health.BodyHealth;
 import com.nekoyukke.tarkovtacz.player.PlayerData;
 import com.nekoyukke.tarkovtacz.player.Loadout;
+import com.nekoyukke.tarkovtacz.player.StashMail;
 import com.nekoyukke.tarkovtacz.weight.Weights;
 import com.tacz.guns.api.TimelessAPI;
 import com.tacz.guns.api.event.common.*;
@@ -237,6 +238,26 @@ public final class Events {
 
     /** Reload duration clamped: gunpack seconds / config multipliers at
      *  extremes must not overflow into an instant (or never) reload. */
+    /** Internal-feed capacity ceiling (v1.7.0): base tube/bolt capacity
+     *  plus chamber; with extended-mag attachments allowed, the largest
+     *  extended amount is the ceiling instead. The in-gun state must
+     *  never exceed this, whatever path loaded it. */
+    static int internalCapTotal(int baseCap, int extendedMax, boolean disableExtended, int chamber) {
+        int cap = Math.max(0, baseCap);
+        if (!disableExtended) cap = Math.max(cap, Math.max(0, extendedMax));
+        return cap + Math.max(0, Math.min(1, chamber));
+    }
+    private static int internalCapTotal(ItemStack gun, int total) {
+        int baseCap = TarkovTacz.indexOf(gun).map(i -> i.getGunData().getAmmoAmount()).orElse(total);
+        int extMax = TarkovTacz.indexOf(gun).map(i -> {
+            int[] ext = i.getGunData().getExtendedMagAmmoAmount();
+            int m = 0;
+            if (ext != null) for (int v : ext) m = Math.max(m, v);
+            return m;
+        }).orElse(0);
+        return internalCapTotal(baseCap, extMax,
+            Config.DISABLE_EXTENDED_MAG_ATTACHMENT.get(), TarkovTacz.chamberRounds(gun));
+    }
     static long reloadTicks(double seconds, double mul) {
         double t = seconds * 20 * mul;
         if (Double.isNaN(t) || t <= 0) return 40;
@@ -249,10 +270,13 @@ public final class Events {
         Profile prof = TarkovTacz.profileOf(gun);
         if (prof == null || !prof.enabled || explosive(gun, prof)) return;
         int total = TarkovTacz.totalRounds(gun);
-        int baseCap = "magazine".equals(prof.feed) ? TarkovTacz.standardCapacity(gun)
-            : TarkovTacz.indexOf(gun).map(i -> i.getGunData().getAmmoAmount()).orElse(total);
-        IGun iGun = IGun.getIGunOrNull(gun);
-        int capTotal = baseCap + (total > 0 ? TarkovTacz.chamberRounds(gun) : 0);
+        int capTotal = "magazine".equals(prof.feed)
+            ? TarkovTacz.standardCapacity(gun) + (total > 0 ? TarkovTacz.chamberRounds(gun) : 0)
+            : internalCapTotal(gun, total);
+        if (!"magazine".equals(prof.feed) && total > capTotal) {
+            trimOverCapacity(player, gun); // state above capacity: return excess, load nothing
+            return;
+        }
         int need = Math.max(0, capTotal - total);
         String caliberKey = AmmoTypes.canonicalCaliber(caliberOf(gun));
         List<GunState.Round> queue = GunState.resync(GunState.queue(gun), total, caliberOf(gun));
@@ -337,17 +361,16 @@ public final class Events {
             queue.addAll(consumed);
         }
         int total = TarkovTacz.totalRounds(gun);
-        // Extended-mag attachment neutralization applies even when ammo types are
-        // disabled: cap at base capacity and return the excess rounds.
-        if (Config.DISABLE_EXTENDED_MAG_ATTACHMENT.get()) {
-            // magazine-fed guns: capacity is the magazine's (standard capacity
-            // from extended_mag_ammo_amount when base is a short magazine);
-            // internal guns keep the tube/bolt base capacity
-            int baseCap = "magazine".equals(prof.feed) ? TarkovTacz.standardCapacity(gun)
-                : TarkovTacz.indexOf(gun).map(i -> i.getGunData().getAmmoAmount()).orElse(total);
-            IGun iGun = IGun.getIGunOrNull(gun);
-            int barrel = TarkovTacz.chamberRounds(gun);
-            int capTotal = baseCap + barrel;
+        boolean internalFeed = !"magazine".equals(prof.feed);
+        // Capacity ceiling (v1.7.0): internal-feed state never exceeds
+        // its capacity (base, or largest extended amount when extended
+        // attachments are allowed); magazine-fed guns are capped at
+        // standard capacity only while extended attachments are
+        // neutralized. Applies even when ammo types are disabled;
+        // excess rounds are returned, never deleted.
+        if (internalFeed || Config.DISABLE_EXTENDED_MAG_ATTACHMENT.get()) {
+            int capTotal = internalFeed ? internalCapTotal(gun, total)
+                : TarkovTacz.standardCapacity(gun) + TarkovTacz.chamberRounds(gun);
             if (total > capTotal) {
                 List<GunState.Round> full = GunState.resync(queue, total, caliberOf(gun));
                 List<GunState.Round> excess = new ArrayList<>(full.subList(capTotal, full.size()));
@@ -360,6 +383,24 @@ public final class Events {
                 total = capTotal;
             }
         }
+        // Internal-feed combined reload (v1.7.0): TaCZ's own reload only
+        // sees inventory loose ammo, so one reload action tops up from
+        // pockets/worn/carried containers too instead of needing a
+        // second press for the stored remainder. Capped at capacity.
+        if (internalFeed && !player.getAbilities().instabuild) {
+            int capTotal = internalCapTotal(gun, total);
+            if (total < capTotal) {
+                List<GunState.Round> extra = TarkovTacz.consumeLooseRounds(player,
+                    AmmoTypes.canonicalCaliber(caliberOf(gun)), capTotal - total);
+                if (!extra.isEmpty()) {
+                    queue = GunState.resync(queue, total, caliberOf(gun));
+                    queue.addAll(extra);
+                    total += extra.size();
+                    TarkovTacz.syncCounts(gun, total);
+                    player.getInventory().setChanged();
+                }
+            }
+        }
         List<GunState.Round> finalQueue = GunState.resync(queue, total, caliberOf(gun));
         GunState.setQueue(gun, finalQueue);
         // Shell-by-shell reloads may fire finish per shell: keep the snapshot
@@ -367,9 +408,9 @@ public final class Events {
         // so later shells keep their def instead of padding FMJ. The next
         // GunReloadEvent overwrites it; death/logout cleanup removes it.
         if (typesEnabled && snap != null && snap.gun() == gun) {
-            int capTotal = ("magazine".equals(prof.feed) ? TarkovTacz.standardCapacity(gun)
-                : TarkovTacz.indexOf(gun).map(i -> i.getGunData().getAmmoAmount()).orElse(total))
-                + TarkovTacz.chamberRounds(gun);
+            int capTotal = "magazine".equals(prof.feed)
+                ? TarkovTacz.standardCapacity(gun) + TarkovTacz.chamberRounds(gun)
+                : internalCapTotal(gun, total);
             Map<String, SlotAmmo> remaining = snapshotSlots(player, gun);
             if (total < capTotal && !remaining.isEmpty())
                 SNAPSHOTS.put(player.getUUID(), new Snapshot(gun, snap.gunId(), total, finalQueue, remaining));
@@ -633,6 +674,7 @@ public final class Events {
         }
         if (fired == null) return;
         if (GunState.isExplosiveCaliber(fired.ammoId())) return; // grenade/rocket damage untouched
+        if (AmmoTypes.isDisabled(fired.ammoId())) return; // caliber disabled in ammo_types.json: no adjustment
         Profile prof = profileByGunId(fired.gunId());
         if (prof != null && (!prof.enabled || !prof.ammoTypes)) return;
         AmmoTypes.AmmoDef def = AmmoTypes.resolve(fired.ammoId(), fired.ammoTypeId(), fired.type());
@@ -733,7 +775,7 @@ public final class Events {
         long now = now();
         if ((now + player.getId()) % 10 == 0) checkArcanaSwitch(player.getMainHandItem());
         processStarter(player);
-        processLoadout(player, now);
+        processLoadout(player, now, PENDING_ENFORCE.remove(player.getUUID()));
         processMagCheck(player, now);
         processWeightAndBody(player, now);
         if (player.containerMenu instanceof ChestGridMenu chestMenu) {
@@ -887,13 +929,14 @@ public final class Events {
         data.remove(POUCH_STASH_KEY);
         for (int i = 0; i < stash.size(); i++) {
             ItemStack s = ItemStack.of(stash.getCompound(i));
-            if (!s.isEmpty()) TarkovTacz.giveOrDrop(player, s);
+            if (!s.isEmpty()) giveOrOverflow(player, s);
         }
     }
     /** Menu-close return that is safe when dead/disconnected: secure
-     *  pouch goes to the stash, everything else drops (giveOrDrop drops
-     *  for dead/disconnected players instead of writing to a corpse or
-     *  an already-saved inventory). */
+     *  pouch goes to the pouch stash, everything else drops when dead
+     *  or disconnected (never into a corpse or an already-saved
+     *  inventory, and never into stash/mail as a death-keep bypass).
+     *  Alive and connected: inventory first, then stash/mail. */
     public static void returnMenuStack(Player player, ItemStack stack) {
         if (stack == null || stack.isEmpty()) return;
         boolean gone = !player.isAlive()
@@ -903,7 +946,7 @@ public final class Events {
             stashPouch(sp, stack);
             return;
         }
-        TarkovTacz.giveOrDrop(player, stack);
+        giveOrOverflow(player, stack);
     }
     /** Restore stashed pouches once there is a fitting free slot
      *  (End return / menu-close stash must not wait for relog). */
@@ -930,6 +973,383 @@ public final class Events {
         }
         data.put(POUCH_STASH_KEY, stash);
     }
+    // ---------- overflow: stash -> mail -> drop ----------
+    private static final Map<UUID, Long> LAST_OVERFLOW_MSG = new ConcurrentHashMap<>();
+    private static final Map<UUID, Long> LAST_MAIL_WARN = new ConcurrentHashMap<>();
+    private static void notifyOverflow(ServerPlayer player, ItemStack stack, boolean toStash, String reasonKey) {
+        long now = now();
+        Long last = LAST_OVERFLOW_MSG.get(player.getUUID());
+        if (last != null && now - last < 20) return; // one message per second at most
+        LAST_OVERFLOW_MSG.put(player.getUUID(), now);
+        if (reasonKey != null) msg(player, reasonKey, stack.getHoverName());
+        else msg(player, toStash ? "msg.tarkovtacz.overflow_stash" : "msg.tarkovtacz.overflow_mail",
+            stack.getHoverName());
+    }
+    /**
+     * Homeless-item destination, in priority order: stash grid, then
+     * mail inbox, then (only when both are disabled/full) a ground
+     * drop. This replaces the drop fallback of giveOrDrop on overflow
+     * paths (sanitize ejections, pocket evacuation, old-magazine return
+     * failure, rule violations, menu returns). Legitimate drops (death,
+     * fast reload) do not come through here and are unchanged.
+     * Dead players: only a secure pouch may be stashed/mailed (that is
+     * its death-keep); anything else drops like a death drop, so this
+     * helper can never become a death-keep bypass. Disconnected
+     * players drop too: persistent data may already be saved, so a
+     * stash/mail write could vanish on relog.
+     */
+    public static void returnOverflow(Player player, ItemStack stack) {
+        returnOverflow(player, stack, false, null);
+    }
+    static void returnOverflow(Player player, ItemStack stack, String reasonKey) {
+        returnOverflow(player, stack, false, reasonKey);
+    }
+    private static void returnOverflow(Player player, ItemStack stack, boolean skipStash, String reasonKey) {
+        if (stack == null || stack.isEmpty()) return;
+        while (!stack.isEmpty()) {
+            int chunk = Math.min(stack.getCount(), Math.max(1, stack.getMaxStackSize()));
+            ItemStack part = stack.copy(); part.setCount(chunk);
+            stack.shrink(chunk);
+            if (!(player instanceof ServerPlayer sp) || sp.hasDisconnected()
+                    || (!player.isAlive() && !Nesting.isSecurePouch(part))) {
+                player.drop(part, false);
+                continue;
+            }
+            ItemStack rest = part;
+            if (!skipStash && StashMail.stashEnabled()) {
+                int leftover = StashMail.insertStash(sp, rest,
+                    s -> giveOrOverflow(sp, s, true));
+                if (leftover <= 0) { notifyOverflow(sp, part, true, reasonKey); continue; }
+                rest = part.copy(); rest.setCount(leftover);
+            }
+            if (StashMail.mailEnabled()) {
+                int total = StashMail.addMail(sp, rest, System.currentTimeMillis());
+                if (total >= 0) {
+                    notifyOverflow(sp, rest, false, reasonKey);
+                    int softMax = Config.MAIL_MAX_ENTRIES.get();
+                    if (StashMail.mailOverSoftLimit(total, softMax)) {
+                        long now = now();
+                        Long last = LAST_MAIL_WARN.get(sp.getUUID());
+                        if (last == null || now - last >= 200) {
+                            LAST_MAIL_WARN.put(sp.getUUID(), now);
+                            msg(sp, "msg.tarkovtacz.mail_over_limit", total, softMax);
+                        }
+                    }
+                    continue;
+                }
+            }
+            player.drop(rest, false); // stash+mail disabled/full: old drop fallback
+        }
+    }
+    /**
+     * Inventory first (respecting weapon/quick slot rules), then
+     * stash -> mail -> drop for whatever does not fit. Replaces
+     * giveOrDrop on ejection/return paths; dead/disconnected players
+     * drop exactly like giveOrDrop (menu-close death/disconnect
+     * semantics are unchanged, secure pouch handled by callers).
+     */
+    public static void giveOrOverflow(Player player, ItemStack stack) {
+        giveOrOverflow(player, stack, false);
+    }
+    /** skipStash variant for stash sanitize ejections (an item ejected
+     *  from the stash must not be re-filed straight back into it). */
+    public static void giveOrOverflow(Player player, ItemStack stack, boolean skipStash) {
+        if (stack == null || stack.isEmpty()) return;
+        if (!player.isAlive()
+                || (player instanceof ServerPlayer sp && sp.hasDisconnected())) {
+            TarkovTacz.giveOrDrop(player, stack);
+            return;
+        }
+        Loadout.addToInventory(player, stack);
+        if (!stack.isEmpty()) returnOverflow(player, stack, skipStash, null);
+    }
+    /** File a homeless stack into the stash, then the mail, mutating
+     *  its count down by whatever landed. Never drops and never uses
+     *  the main inventory: the leftover stays with the caller (sorting
+     *  leaves it in place and retries). This is where main-inventory
+     *  leftovers go now that the loadout screen has no overflow
+     *  section. Dead/disconnected players: no-op (callers keep the
+     *  stack where it is; death-drop paths are separate). */
+    public static int fileToStashMail(Player player, ItemStack stack) {
+        return fileToStashMail(player, stack, false);
+    }
+    /** skipStash variant for shift-clicking out of the stash itself. */
+    public static int fileToStashMail(Player player, ItemStack stack, boolean skipStash) {
+        if (stack == null || stack.isEmpty()) return 0;
+        if (!(player instanceof ServerPlayer sp) || sp.hasDisconnected()
+                || !player.isAlive()) return stack.getCount();
+        if (!skipStash && StashMail.stashEnabled()) {
+            int leftover = StashMail.insertStash(sp, stack,
+                s -> giveOrOverflow(sp, s, true));
+            if (leftover < stack.getCount())
+                notifyOverflow(sp, stack, true, null);
+            stack.setCount(leftover);
+            if (stack.isEmpty()) return 0;
+        }
+        if (StashMail.mailEnabled()) {
+            int total = StashMail.addMail(sp, stack, System.currentTimeMillis());
+            if (total >= 0) {
+                notifyOverflow(sp, stack, false, null);
+                stack.setCount(0);
+            }
+        }
+        return stack.getCount();
+    }
+    /** Medical cancel key: stop treating, consume nothing. */
+    public static void cancelMedical(ServerPlayer player) {
+        if (!Config.ENABLE_MEDICAL_CANCEL.get()) return;
+        if (MedicalItems.cancelUse(player)) msg(player, "msg.tarkovtacz.medical_cancelled");
+    }
+
+    // ---------- carried-rule enforcement (pouch limit / offhand / nesting) ----------
+    private static final java.util.Set<UUID> PENDING_ENFORCE = ConcurrentHashMap.newKeySet();
+    /**
+     * Sorting enforcement for the carried rules, run from processLoadout
+     * (every 10 ticks, forced on login/pickup): pouches hidden in
+     * shulker boxes/bundles are extracted, illegal grid nesting is
+     * evacuated, excess secure pouches go to stash/mail, and guns leave
+     * the offhand. Creative/spectator exempt (consistent with weapon
+     * slot enforcement). Grid-content extraction is skipped while one
+     * of our menus is open so section dummies cannot diverge; inventory
+     * / offhand / cursor rules still apply. Nothing is ever deleted:
+     * every evacuated stack goes through giveOrOverflow/returnOverflow.
+     */
+    private static void enforceCarriedRules(ServerPlayer player) {
+        if (!player.isAlive() || player.isSpectator() || player.getAbilities().instabuild) return;
+        boolean ownMenu = player.containerMenu instanceof LoadoutMenu
+            || player.containerMenu instanceof GridMenu
+            || player.containerMenu instanceof ChestGridMenu;
+        if (!ownMenu) extractIllegalNesting(player);
+        extractPouchesFromVanillaContainers(player);
+        enforcePouchLimit(player, ownMenu);
+        enforceOffhandGun(player);
+    }
+    /** Pouch inside a shulker box/bundle: extract it to stash/mail. It
+     *  does not gain death-keep through the box; if enforcement somehow
+     *  misses it (picked up and died within the sorting interval), it
+     *  drops inside the box like any other loot. */
+    private static void extractPouchesFromVanillaContainers(ServerPlayer player) {
+        List<ItemStack> scan = new ArrayList<>(player.getInventory().items);
+        scan.add(player.getOffhandItem());
+        scan.add(player.containerMenu.getCarried());
+        for (ItemStack s : scan) {
+            if (!Nesting.isShulkerOrBundle(s)) continue;
+            List<net.minecraft.nbt.CompoundTag> extracted = Nesting.extractSecurePouches(s);
+            if (extracted.isEmpty()) continue;
+            player.getInventory().setChanged();
+            for (var tag : extracted) {
+                ItemStack pouch = ItemStack.of(tag);
+                if (!pouch.isEmpty())
+                    returnOverflow(player, pouch, "msg.tarkovtacz.pouch_extracted");
+                else if (StashMail.mailEnabled()) {
+                    // Unknown-item pouch entry (mod mismatch): keep the
+                    // raw entry in mail rather than deleting it.
+                    var entry = new StashMail.MailEntry(ItemStack.EMPTY, System.currentTimeMillis());
+                    var raw = new net.minecraft.nbt.CompoundTag();
+                    raw.put("stack", tag);
+                    raw.putLong("time", entry.timeMs);
+                    entry.raw = raw;
+                    var entries = StashMail.mailEntries(player);
+                    entries.add(entry);
+                    StashMail.saveMail(player, entries);
+                }
+            }
+        }
+    }
+    /** Illegal placements in carried grids (SICC outside the pouch,
+     *  shulker/bundle or other containers inside pouch/case, containers
+     *  nested in rig/backpack/pockets) are evacuated to inventory, then
+     *  stash/mail. Legacy/corrupt nesting only: click rules already
+     *  refuse to create these. */
+    private static void extractIllegalNesting(ServerPlayer player) {
+        // pockets
+        if (Loadout.overhaulEnabled()) {
+            ItemStack pockets = Loadout.pocketsStack(player);
+            List<ItemStack> bad = extractIllegalPlacements(pockets, Nesting.GridKind.POCKETS);
+            if (!bad.isEmpty()) {
+                Loadout.setPocketsStack(player, pockets);
+                bad.forEach(s -> giveOrOverflow(player, s));
+            }
+        }
+        // worn rig/backpack
+        for (PlayerData.EquipSlot slot : PlayerData.EquipSlot.values()) {
+            ItemStack worn = PlayerData.get(player, slot);
+            if (PlayerData.slotOf(worn) != slot) continue;
+            List<ItemStack> bad = extractIllegalPlacements(worn, Nesting.kindOfContainer(worn));
+            if (!bad.isEmpty() && PlayerData.set(player, slot, worn))
+                bad.forEach(s -> giveOrOverflow(player, s));
+        }
+        // carried containers (inventory + offhand)
+        List<ItemStack> carried = new ArrayList<>(player.getInventory().items);
+        carried.add(player.getOffhandItem());
+        for (ItemStack c : carried) {
+            if (!(c.getItem() instanceof ContainerItem)) continue;
+            List<ItemStack> bad = extractIllegalPlacements(c, Nesting.kindOfContainer(c));
+            if (!bad.isEmpty()) {
+                player.getInventory().setChanged();
+                bad.forEach(s -> giveOrOverflow(player, s));
+            }
+        }
+    }
+    /** Remove placements that may not sit in this grid kind; mutates the
+     *  container stack's grid NBT. Raw placements are left alone. */
+    private static List<ItemStack> extractIllegalPlacements(ItemStack container, Nesting.GridKind kind) {
+        var placements = GridStore.load(container);
+        List<ItemStack> bad = new ArrayList<>();
+        boolean changed = false;
+        for (int i = placements.size() - 1; i >= 0; i--) {
+            var p = placements.get(i);
+            if (p.isRaw() || p.stack.isEmpty()) continue;
+            if (!Nesting.canPlaceInGrid(kind, p.stack, Nesting.siccEnabled())) {
+                bad.add(p.stack);
+                placements.remove(i);
+                changed = true;
+            }
+        }
+        if (changed) GridStore.save(container, placements);
+        return bad;
+    }
+    /**
+     * Secure pouch limit (config securePouchLimit, 0 = unlimited).
+     * Counted: inventory, offhand, pockets, worn/carried container
+     * grids, cursor. Not counted: stash, mail, chests. The first
+     * pouches in that priority order stay; excess units are evacuated
+     * to stash/mail (migration-compatible: pre-limit saves sort
+     * themselves on login). Grid locations are skipped while our menu
+     * is open (dummy divergence) and sorted after it closes.
+     */
+    private static void enforcePouchLimit(ServerPlayer player, boolean ownMenu) {
+        int limit = Config.SECURE_POUCH_LIMIT.get();
+        if (limit <= 0) return;
+        int[] allowance = {limit};
+        var inv = player.getInventory();
+        for (int i = 0; i <= Loadout.MAIN_LAST; i++) {
+            ItemStack s = inv.getItem(i);
+            if (!Nesting.isSecurePouch(s)) continue;
+            int excess = takeExcess(s, allowance);
+            if (excess > 0) {
+                ItemStack out = s.copy(); out.setCount(excess);
+                if (s.getCount() <= excess) inv.setItem(i, ItemStack.EMPTY);
+                else s.shrink(excess);
+                inv.setChanged();
+                returnOverflow(player, out, "msg.tarkovtacz.pouch_limit");
+            }
+        }
+        ItemStack off = player.getOffhandItem();
+        if (Nesting.isSecurePouch(off)) {
+            int excess = takeExcess(off, allowance);
+            if (excess > 0) {
+                ItemStack out = off.copy(); out.setCount(excess);
+                if (off.getCount() <= excess)
+                    player.setItemSlot(net.minecraft.world.entity.EquipmentSlot.OFFHAND, ItemStack.EMPTY);
+                else off.shrink(excess);
+                inv.setChanged();
+                returnOverflow(player, out, "msg.tarkovtacz.pouch_limit");
+            }
+        }
+        if (!ownMenu) {
+            if (Loadout.overhaulEnabled()) {
+                ItemStack pockets = Loadout.pocketsStack(player);
+                List<ItemStack> out = pouchExcessFromGrid(pockets, allowance);
+                if (!out.isEmpty()) {
+                    Loadout.setPocketsStack(player, pockets);
+                    out.forEach(s -> returnOverflow(player, s, "msg.tarkovtacz.pouch_limit"));
+                }
+            }
+            for (PlayerData.EquipSlot slot : PlayerData.EquipSlot.values()) {
+                ItemStack worn = PlayerData.get(player, slot);
+                if (PlayerData.slotOf(worn) != slot) continue;
+                List<ItemStack> out = pouchExcessFromGrid(worn, allowance);
+                if (!out.isEmpty() && PlayerData.set(player, slot, worn))
+                    out.forEach(s -> returnOverflow(player, s, "msg.tarkovtacz.pouch_limit"));
+            }
+            List<ItemStack> carried = new ArrayList<>(inv.items);
+            carried.add(player.getOffhandItem());
+            for (ItemStack c : carried) {
+                if (!(c.getItem() instanceof ContainerItem)) continue;
+                List<ItemStack> out = pouchExcessFromGrid(c, allowance);
+                if (!out.isEmpty()) {
+                    inv.setChanged();
+                    out.forEach(s -> returnOverflow(player, s, "msg.tarkovtacz.pouch_limit"));
+                }
+            }
+        }
+        ItemStack cursor = player.containerMenu.getCarried();
+        if (Nesting.isSecurePouch(cursor)) {
+            int excess = takeExcess(cursor, allowance);
+            if (excess > 0) {
+                ItemStack out = cursor.copy(); out.setCount(excess);
+                if (cursor.getCount() <= excess) player.containerMenu.setCarried(ItemStack.EMPTY);
+                else cursor.shrink(excess);
+                returnOverflow(player, out, "msg.tarkovtacz.pouch_limit");
+            }
+        }
+    }
+    /** Consume allowance for this stack; returns excess unit count. */
+    private static int takeExcess(ItemStack stack, int[] allowance) {
+        int keep = Math.min(stack.getCount(), Math.max(0, allowance[0]));
+        allowance[0] -= keep;
+        return stack.getCount() - keep;
+    }
+    private static List<ItemStack> pouchExcessFromGrid(ItemStack container, int[] allowance) {
+        var placements = GridStore.load(container);
+        List<ItemStack> out = new ArrayList<>();
+        boolean changed = false;
+        for (int i = placements.size() - 1; i >= 0; i--) {
+            var p = placements.get(i);
+            if (p.isRaw() || !Nesting.isSecurePouch(p.stack)) continue;
+            int excess = takeExcess(p.stack, allowance);
+            if (excess <= 0) continue;
+            ItemStack o = p.stack.copy(); o.setCount(excess);
+            out.add(o);
+            if (p.stack.getCount() <= excess) placements.remove(i);
+            else p.stack.shrink(excess);
+            changed = true;
+        }
+        if (changed) GridStore.save(container, placements);
+        return out;
+    }
+    /** Guns do not belong in the offhand (config offhandAllowGuns):
+     *  re-file to a fitting weapon slot, grids, then stash/mail.
+     *  With nowhere to go and stash/mail disabled it stays
+     *  put and retries, never drops. */
+    private static void enforceOffhandGun(ServerPlayer player) {
+        ItemStack off = player.getOffhandItem();
+        if (Loadout.fitsOffhand(off)) return;
+        if (player.isUsingItem()
+                && player.getUsedItemHand() == net.minecraft.world.InteractionHand.OFF_HAND)
+            return; // do not yank the stack mid-use; retry after
+        ItemStack moving = off.copy();
+        for (int slot : new int[]{Loadout.PRIMARY_1, Loadout.PRIMARY_2, Loadout.SIDEARM}) {
+            if (player.getInventory().getItem(slot).isEmpty()
+                    && Loadout.fitsWeaponSlot(slot, moving)) {
+                player.getInventory().setItem(slot, moving.copy());
+                player.setItemSlot(net.minecraft.world.entity.EquipmentSlot.OFFHAND, ItemStack.EMPTY);
+                player.getInventory().setChanged();
+                msg(player, "msg.tarkovtacz.offhand_gun", off.getHoverName());
+                return;
+            }
+        }
+        int leftover = insertIntoLoadoutGrids(player, moving);
+        ItemStack rest = moving.copy(); rest.setCount(leftover);
+        if (rest.isEmpty()) {
+            player.setItemSlot(net.minecraft.world.entity.EquipmentSlot.OFFHAND, ItemStack.EMPTY);
+            player.getInventory().setChanged();
+            msg(player, "msg.tarkovtacz.offhand_gun", off.getHoverName());
+            return;
+        }
+        if (rest.getCount() < off.getCount()) {
+            off.setCount(rest.getCount()); // part filed; remainder stays for now
+            player.getInventory().setChanged();
+        }
+        if (StashMail.stashEnabled() || StashMail.mailEnabled()) {
+            ItemStack out = rest.copy();
+            player.setItemSlot(net.minecraft.world.entity.EquipmentSlot.OFFHAND, ItemStack.EMPTY);
+            player.getInventory().setChanged();
+            returnOverflow(player, out, "msg.tarkovtacz.offhand_gun");
+        }
+    }
+
     @SubscribeEvent
     public static void onDeath(LivingDeathEvent e) {
         // Cursor-carried items are not in LivingDropsEvent; the menu drops them
@@ -1017,6 +1437,7 @@ public final class Events {
         LAST_FIRED.remove(uuid); CHECK_TASKS.remove(uuid); PENDING_STARTER.remove(uuid);
         SHOT_COUNTER.remove(uuid);
         LAST_MAG_PACKET.remove(uuid);
+        PENDING_ENFORCE.remove(uuid); LAST_OVERFLOW_MSG.remove(uuid); LAST_MAIL_WARN.remove(uuid);
         LAST_WEIGHT.remove(uuid); LAST_HEALTH.remove(uuid); LAST_MAX_HEALTH.remove(uuid);
         LAST_STATUS_FLAGS.remove(uuid); PENDING_LETHAL.remove(uuid); LAST_EQUIP_SNAPSHOT.remove(uuid);
         com.nekoyukke.tarkovtacz.net.Net.clearPlayer(uuid);
@@ -1025,8 +1446,13 @@ public final class Events {
     public static void onClone(PlayerEvent.Clone e) {
         // transient per-player state must not leak across death/respawn
         clearPlayerState(e.getOriginal().getUUID());
+        // Stash + mail are storage, not raid loot: they move to the
+        // clone on death and End return alike, exactly once.
+        StashMail.moveToClone(e.getOriginal(), e.getEntity());
         boolean keepInv = e.getEntity().level().getGameRules()
             .getBoolean(net.minecraft.world.level.GameRules.RULE_KEEPINVENTORY);
+        // Clone leftovers keep giveOrDrop: on death these are missed
+        // drops, and routing them to stash/mail would death-keep them.
         for (ItemStack leftover : PlayerData.handleClone(e.getOriginal(), e.getEntity(), e.isWasDeath(), keepInv))
             TarkovTacz.giveOrDrop(e.getEntity(), leftover);
         for (ItemStack leftover : Loadout.handleClonePockets(e.getOriginal(), e.getEntity(), e.isWasDeath(), keepInv))
@@ -1057,7 +1483,9 @@ public final class Events {
         persistentData(e.getEntity()).remove(POUCH_STASH_KEY); // in case Forge copied it: no duplication
         for (int i = 0; i < stash.size(); i++) {
             ItemStack s = ItemStack.of(stash.getCompound(i));
-            if (!s.isEmpty()) TarkovTacz.giveOrDrop(e.getEntity(), s);
+            // Death-kept pouch: stash/mail is a fine home when the
+            // respawn inventory is full (it must not drop and despawn).
+            if (!s.isEmpty()) giveOrOverflow(e.getEntity(), s);
         }
     }
     @SubscribeEvent
@@ -1067,8 +1495,18 @@ public final class Events {
             // for respawn clone; giving to the corpse would lose them.
             if (sp.isAlive()) {
                 restorePouchStash(sp); // pouch stashed on disconnect/menu close
-                if (!Loadout.overhaulEnabled()) evacuatePockets(sp);
-                else processLoadout(sp, now(), true);
+                // Forced sorting also migrates pre-limit pouch counts,
+                // offhand guns and illegal nesting from old saves.
+                processLoadout(sp, now(), true);
+                if (StashMail.mailEnabled()) {
+                    if (Config.MAIL_EXPIRY_DELETE.get()) {
+                        int purged = StashMail.purgeExpiredMail(sp,
+                            System.currentTimeMillis(), Config.MAIL_EXPIRY_DAYS.get());
+                        if (purged > 0) msg(sp, "msg.tarkovtacz.mail_expired_deleted", purged);
+                    }
+                    int mail = StashMail.mailCount(sp);
+                    if (mail > 0) msg(sp, "msg.tarkovtacz.mail_waiting", mail);
+                }
             }
             if (AmmoTypes.sourceJson() != null)
                 com.nekoyukke.tarkovtacz.net.Net.sendTypes(sp, AmmoTypes.sourceJson());
@@ -1089,14 +1527,12 @@ public final class Events {
     /** Internal-feed gun above base capacity (extended-mag attachment, or a
      *  reload that never reached finish): trim and return excess rounds. */
     private static void trimOverCapacity(ServerPlayer player, ItemStack gun) {
-        if (!Config.DISABLE_EXTENDED_MAG_ATTACHMENT.get() || IGun.getIGunOrNull(gun) == null) return;
+        if (IGun.getIGunOrNull(gun) == null) return;
         Profile prof = TarkovTacz.profileOf(gun);
         if (prof == null || !prof.enabled || "magazine".equals(prof.feed)) return;
         if (explosive(gun, prof)) return;
         int total = TarkovTacz.totalRounds(gun);
-        int baseCap = TarkovTacz.indexOf(gun).map(i -> i.getGunData().getAmmoAmount()).orElse(total);
-        IGun iGun = IGun.getIGunOrNull(gun);
-        int capTotal = baseCap + TarkovTacz.chamberRounds(gun);
+        int capTotal = internalCapTotal(gun, total);
         if (total <= capTotal) return;
         List<GunState.Round> full = GunState.resync(GunState.queue(gun), total, caliberOf(gun));
         Map<String, Integer> grouped = new LinkedHashMap<>();
@@ -1120,6 +1556,15 @@ public final class Events {
             if (Config.SECURE_POUCH_KEEP.get()
                     && carried.getItem() instanceof ContainerItem ci && ci.secure) {
                 stashPouch(sp, carried);
+                sp.containerMenu.setCarried(ItemStack.EMPTY);
+            } else if (!carried.isEmpty() && sp.isAlive()
+                    && (sp.containerMenu instanceof LoadoutMenu
+                        || sp.containerMenu instanceof GridMenu
+                        || sp.containerMenu instanceof ChestGridMenu)) {
+                // Return the cursor stack before the save (inventory,
+                // then stash/mail) instead of dropping it in removed()
+                // after the save, where persistent writes would be lost.
+                returnMenuStack(sp, carried);
                 sp.containerMenu.setCarried(ItemStack.EMPTY);
             } else {
                 stashCarriedPouchIfNoRoom(sp);
@@ -1384,9 +1829,35 @@ public final class Events {
         }
     }
 
+    /** Cleaning kit in the offhand + gun in the main hand: with guns
+     *  banned from the offhand (offhandAllowGuns=false) the kit-main /
+     *  gun-offhand gesture no longer works, so Shift+right-click cleans
+     *  from this side too. Server-side only: cancelling on the client
+     *  would stop the use packet from ever reaching the server. */
+    @SubscribeEvent
+    public static void onRightClickItem(PlayerInteractEvent.RightClickItem e) {
+        if (e.getLevel().isClientSide || !(e.getEntity() instanceof ServerPlayer player)) return;
+        if (e.getHand() != net.minecraft.world.InteractionHand.MAIN_HAND) return;
+        if (!player.isShiftKeyDown() || player.isSpectator()) return;
+        ItemStack gun = player.getMainHandItem();
+        ItemStack kit = player.getOffhandItem();
+        if (IGun.getIGunOrNull(gun) == null
+                || !(kit.getItem() instanceof SimpleItems.CleaningKit)) return;
+        e.setCanceled(true);
+        e.setCancellationResult(net.minecraft.world.InteractionResult.SUCCESS);
+        if (GunState.condition(gun) >= 100 && GunState.heat(gun) <= 0) return;
+        GunState.setCondition(gun, GunState.condition(gun) + 30);
+        GunState.setHeat(gun, 0);
+        if (!player.getAbilities().instabuild) kit.shrink(1);
+        msg(player, "msg.tarkovtacz.cleaned", String.format("%.0f", GunState.condition(gun)));
+        player.getInventory().setChanged();
+    }
     @SubscribeEvent
     public static void onPickup(EntityItemPickupEvent e) {
         if (!(e.getEntity() instanceof ServerPlayer player)) return;
+        // Sort on the next tick (pickup is not final yet): pouch limit,
+        // offhand gun and shulker-hidden pouches apply to pickups too.
+        PENDING_ENFORCE.add(player.getUUID());
         trimOverCapacity(player, e.getItem().getItem());
         if (!Config.STARTER_MAGAZINE.get() || !Config.ENABLE_MAGAZINES.get()) return;
         ItemStack gun = e.getItem().getItem();
@@ -1524,7 +1995,12 @@ public final class Events {
                     | (Config.ENABLE_AMMO_TYPES.get() ? 4 : 0)
                     | (Config.ENABLE_EQUIP.get() ? 8 : 0)
                     | (Config.ENABLE_GRID.get() ? 16 : 0)
-                    | (Config.ENABLE_CHEST_GRID.get() ? 32 : 0)));
+                    | (Config.ENABLE_CHEST_GRID.get() ? 32 : 0)
+                    | (Config.ENABLE_MEDICAL_CANCEL.get() ? 64 : 0)
+                    | (StashMail.stashEnabled() ? 128 : 0)
+                    | (StashMail.mailEnabled() ? 256 : 0)
+                    | (Config.OFFHAND_ALLOW_GUNS.get() ? 512 : 0)
+                    | (Config.ENABLE_SICC_CASE.get() ? 1024 : 0)));
     }
     private static void processWeightAndBody(ServerPlayer player, long now) {
         if ((now + player.getId()) % 10 != 0) return;
@@ -1743,7 +2219,8 @@ public final class Events {
             for (BodyHealth.Part leg : new BodyHealth.Part[]{BodyHealth.Part.LEG_L, BodyHealth.Part.LEG_R}) {
                 BodyHealth.DamageResult lr = body.applyDamage(leg, limbAmount / 2f, kind, RNG,
                     Config.BLEED_CHANCE.get() * 0.3, fracChance, 0.0,
-                    Config.SPREAD_LEG.get());
+                    Config.SPREAD_LEG.get(),
+                    Config.BLEED_MIN_DAMAGE.get(), 0.0); // fall fracture has its own threshold
                 if (r == null || lr.lethal()) r = lr;
             }
         } else {
@@ -1763,7 +2240,8 @@ public final class Events {
                 : part == BodyHealth.Part.STOMACH ? Config.SPREAD_STOMACH.get() : 1.0;
             r = body.applyDamage(part, limbAmount, kind, RNG,
                 Config.BLEED_CHANCE.get(), Config.FRACTURE_CHANCE.get(),
-                heavyChance, spreadMul);
+                heavyChance, spreadMul,
+                Config.BLEED_MIN_DAMAGE.get(), Config.FRACTURE_MIN_DAMAGE.get());
         }
         BodyHealth.save(player, body);
         syncStatus(player);
@@ -1776,15 +2254,15 @@ public final class Events {
         if (!Config.ENABLE_EQUIP.get() && action < 2) return;
         PlayerData.EquipSlot slot = (action % 2 == 0)
             ? PlayerData.EquipSlot.RIG : PlayerData.EquipSlot.BACKPACK;
-        if (action >= 2) { // unequip into inventory (or drop, never vanish)
+        if (action >= 2) { // unequip into inventory, then stash/mail (never vanish)
             ItemStack worn = PlayerData.clear(player, slot);
             if (!worn.isEmpty()) {
                 if (worn.getCount() > 1) { // corrupt count: split, return every copy
                     ItemStack excess = worn.copy(); excess.setCount(worn.getCount() - 1);
                     worn.setCount(1);
-                    TarkovTacz.giveOrDrop(player, excess);
+                    giveOrOverflow(player, excess);
                 }
-                TarkovTacz.giveOrDrop(player, worn);
+                giveOrOverflow(player, worn);
                 msg(player, "msg.tarkovtacz.unequipped", worn.getHoverName());
                 syncStatus(player);
             }
@@ -1807,19 +2285,22 @@ public final class Events {
 
     // ---------- v1.6.0 loadout (inventory overhaul / weapon slots) ----------
     public static void openLoadout(ServerPlayer player) {
-        if (!Loadout.overhaulEnabled() || !Config.ENABLE_GRID.get()) return;
+        // Stash/mail alone also open the loadout screen (their UI lives
+        // there); pockets/sorting still require the overhaul itself.
+        if (!Loadout.loadoutUiEnabled()) return;
         int[][] dims = LoadoutMenu.dimsFor(player);
+        boolean mail = StashMail.mailEnabled();
         net.minecraftforge.network.NetworkHooks.openScreen(player,
             new net.minecraft.world.SimpleMenuProvider(
-                (id, inv, p) -> new LoadoutMenu(id, inv, dims),
+                (id, inv, p) -> new LoadoutMenu(id, inv, dims, mail),
                 Component.translatable("screen.tarkovtacz.loadout")),
-            buf -> LoadoutMenu.writeDims(buf, dims));
+            buf -> LoadoutMenu.writeDims(buf, dims, mail));
     }
     /** Overhaul turned off: pocket contents return to the vanilla
-     *  inventory (or drop when full) so nothing is stranded invisible. */
+     *  inventory, then stash/mail, so nothing is stranded invisible. */
     public static void evacuatePockets(ServerPlayer player) {
         for (ItemStack s : Loadout.extractPockets(player))
-            TarkovTacz.giveOrDrop(player, s);
+            giveOrOverflow(player, s);
     }
     /** Insert into pockets -> worn rig -> worn backpack. Returns leftover
      *  count. Container items never nest. Worn containers are skipped when
@@ -1830,10 +2311,11 @@ public final class Events {
         // Pockets only while the overhaul is on: with it off there is no
         // loadout screen, so filing items there made them invisible.
         if (Loadout.overhaulEnabled()) {
-            Loadout.sanitizePockets(player, s -> TarkovTacz.giveOrDrop(player, s));
+            Loadout.sanitizePockets(player, s -> giveOrOverflow(player, s));
             int[] dims = Loadout.pocketDims();
             ItemStack pockets = Loadout.pocketsStack(player);
-            int leftover = GridStore.insert(pockets, dims[0], dims[1], moving);
+            int leftover = GridStore.insert(pockets, dims[0], dims[1], moving,
+                Nesting.GridKind.POCKETS, Nesting.siccEnabled());
             if (leftover < moving.getCount()) {
                 Loadout.setPocketsStack(player, pockets);
                 moving.setCount(leftover);
@@ -1848,9 +2330,10 @@ public final class Events {
                 // Persist sanitize ejections before inserting: discarding
                 // the copy after ejecting duplicated them every 10 ticks.
                 if (GridStore.sanitize(worn, ci.cols(), ci.rows(),
-                        s -> TarkovTacz.giveOrDrop(player, s))
+                        s -> giveOrOverflow(player, s))
                         && !PlayerData.set(player, slot, worn)) continue;
-                int leftover = GridStore.insert(worn, ci.cols(), ci.rows(), moving);
+                int leftover = GridStore.insert(worn, ci.cols(), ci.rows(), moving,
+                    Nesting.kindOfContainer(worn), Nesting.siccEnabled());
                 if (leftover < moving.getCount()) {
                     if (!PlayerData.set(player, slot, worn)) continue;
                     moving.setCount(leftover);
@@ -1860,36 +2343,60 @@ public final class Events {
         }
         return moving.getCount();
     }
-    /** Re-file a stack that does not belong in its hotbar slot: fitting
-     *  empty weapon slot first (guns), then grids, then main overflow.
-     *  Returns the stack to leave in the slot (EMPTY when fully moved). */
-    private static ItemStack relocateFromHotbar(ServerPlayer player, ItemStack stack) {
+    /** Try the fitting hotbar destination (weapon slot for a gun,
+     *  quick slot for the rest), excluding excludeSlot (the source).
+     *  Mutates stack's count down; returns leftover count. */
+    private static int tryHotbarDestination(ServerPlayer player, ItemStack stack, int excludeSlot) {
+        if (stack.isEmpty()) return 0;
+        var inv = player.getInventory();
         if (Loadout.isGun(stack)) {
+            if (!Loadout.weaponSlotsEnabled()) return stack.getCount();
             for (int slot : new int[]{Loadout.PRIMARY_1, Loadout.PRIMARY_2, Loadout.SIDEARM}) {
-                if (player.getInventory().getItem(slot).isEmpty()
+                if (slot != excludeSlot && inv.getItem(slot).isEmpty()
                         && Loadout.fitsWeaponSlot(slot, stack)) {
-                    player.getInventory().setItem(slot, stack.copy());
-                    return ItemStack.EMPTY;
+                    inv.setItem(slot, stack.copy());
+                    stack.setCount(0);
+                    inv.setChanged();
+                    return 0;
                 }
             }
+            return stack.getCount();
         }
-        int leftover = insertIntoLoadoutGrids(player, stack);
-        if (leftover == 0) return ItemStack.EMPTY;
-        ItemStack rest = stack.copy(); rest.setCount(leftover);
-        // main overflow fallback (visible in the loadout screen)
-        for (int i = Loadout.MAIN_FIRST; i <= Loadout.MAIN_LAST && !rest.isEmpty(); i++) {
-            ItemStack cur = player.getInventory().getItem(i);
+        if (!Loadout.fitsQuickSlot(stack)) return stack.getCount();
+        for (int slot = Loadout.QUICK_FIRST; slot <= Loadout.QUICK_LAST && !stack.isEmpty(); slot++) {
+            if (slot == excludeSlot) continue;
+            ItemStack cur = inv.getItem(slot);
             if (cur.isEmpty()) {
-                int put = Math.min(rest.getCount(), rest.getMaxStackSize());
-                ItemStack copy = rest.copy(); copy.setCount(put);
-                player.getInventory().setItem(i, copy);
-                rest.shrink(put);
-            } else if (ItemStack.isSameItemSameTags(cur, rest)) {
-                int add = GunState.mergeAmount(rest.getCount(), cur.getCount(), cur.getMaxStackSize());
-                cur.grow(add); rest.shrink(add);
+                int put = Math.min(stack.getCount(), Math.max(1, stack.getMaxStackSize()));
+                ItemStack copy = stack.copy(); copy.setCount(put);
+                inv.setItem(slot, copy);
+                stack.shrink(put);
+            } else if (ItemStack.isSameItemSameTags(cur, stack)) {
+                int add = GunState.mergeAmount(stack.getCount(), cur.getCount(), cur.getMaxStackSize());
+                cur.grow(add); stack.shrink(add);
             }
         }
-        return rest; // still homeless: stays in the hotbar slot, retried later
+        if (stack.isEmpty()) inv.setChanged();
+        return stack.getCount();
+    }
+    /** Re-file a stack that does not belong in its hotbar slot, in the
+     *  shift-click order (Loadout.sortingDestinationOrder): grids
+     *  (pockets -> rig -> backpack), then the fitting hotbar slot
+     *  (a non-gun in a primary slot goes to a quick slot, a rifle in a
+     *  quick slot to a primary slot), then stash/mail. Returns the
+     *  stack to leave in the slot (EMPTY when fully moved). Automatic
+     *  filing never uses the pouch; stash/mail are only the homeless
+     *  last resort (no overflow section any more). */
+    private static ItemStack relocateFromHotbar(ServerPlayer player, ItemStack stack, int sourceSlot) {
+        int leftover = insertIntoLoadoutGrids(player, stack);
+        ItemStack rest = stack.copy(); rest.setCount(leftover);
+        if (rest.isEmpty()) return ItemStack.EMPTY;
+        tryHotbarDestination(player, rest, sourceSlot);
+        if (rest.isEmpty()) return ItemStack.EMPTY;
+        // Violation item with nowhere else to go: stash, then mail.
+        // Never drops; a leftover stays in the slot and retries.
+        fileToStashMail(player, rest);
+        return rest.isEmpty() ? ItemStack.EMPTY : rest;
     }
     private static void processLoadout(ServerPlayer player, long now) {
         processLoadout(player, now, false);
@@ -1912,6 +2419,9 @@ public final class Events {
         boolean overhaul = Loadout.overhaulEnabled();
         boolean weapons = Loadout.weaponSlotsEnabled();
         if (!overhaul && Loadout.hasPockets(player)) evacuatePockets(player);
+        // Pouch limit / offhand gun / nesting rules apply regardless of
+        // the overhaul and weapon-slot toggles.
+        enforceCarriedRules(player);
         if (!overhaul && !weapons) return;
         if (player.getAbilities().instabuild) return;
         boolean menuOpen = player.containerMenu != player.inventoryMenu;
@@ -1939,7 +2449,7 @@ public final class Events {
                     ? Loadout.fitsWeaponSlot(slot, s)
                     : Loadout.fitsQuickSlot(s) && (!Loadout.isGun(s) || s.getCount() == 1);
                 if (!ok) {
-                    ItemStack rest = relocateFromHotbar(player, s);
+                    ItemStack rest = relocateFromHotbar(player, s, slot);
                     if (rest.getCount() != s.getCount() || rest.isEmpty() != s.isEmpty()) {
                         inv.setItem(slot, rest);
                         changed = true;
@@ -1950,9 +2460,22 @@ public final class Events {
         if (overhaul && !menuOpen) {
             for (int i = Loadout.MAIN_FIRST; i <= Loadout.MAIN_LAST; i++) {
                 ItemStack s = inv.getItem(i);
-                if (s.isEmpty() || s.getItem() instanceof ContainerItem) continue;
+                if (s.isEmpty()) continue;
+                // Mirror of shift-click: grids first, then the fitting
+                // hotbar slot (a leftover rifle goes to a primary slot,
+                // medicals to quick slots), then stash, then mail.
+                // The main inventory is only internal staging now (no
+                // overflow section), so sorting empties it; containers
+                // skip the grids and file straight to stash/mail. A
+                // leftover (stash+mail disabled/full) stays put.
+                int before = s.getCount();
                 int leftover = insertIntoLoadoutGrids(player, s);
-                if (leftover < s.getCount()) {
+                ItemStack rest = s.copy(); rest.setCount(leftover);
+                if (!rest.isEmpty() && !(rest.getItem() instanceof ContainerItem))
+                    tryHotbarDestination(player, rest, -1);
+                if (!rest.isEmpty()) fileToStashMail(player, rest);
+                leftover = rest.getCount();
+                if (leftover < before) {
                     if (leftover == 0) inv.setItem(i, ItemStack.EMPTY);
                     else s.setCount(leftover);
                     changed = true;

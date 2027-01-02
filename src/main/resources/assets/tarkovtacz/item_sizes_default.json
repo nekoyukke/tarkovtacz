@@ -72,6 +72,14 @@
     "secure_pouch": [
       4,
       3
+    ],
+    "sicc_case": [
+      3,
+      2
+    ],
+    "stash": [
+      10,
+      8
     ]
   },
   "fallback": [
@@ -205,6 +213,10 @@
     "rucksack": [
       4,
       4
+    ],
+    "sicc_case": [
+      2,
+      1
     ]
   },
   "version": 1

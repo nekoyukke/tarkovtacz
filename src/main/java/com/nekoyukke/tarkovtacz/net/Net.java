@@ -10,7 +10,13 @@ import net.minecraftforge.network.*;
 import net.minecraftforge.network.simple.SimpleChannel;
 
 public final class Net {
-    private static final String VERSION = "9";
+    // v10: stash/mail sections in the loadout menu (dims array grew),
+    // medical-cancel packet, extra StatusSync feature flags.
+    // v11 (v1.7.0): mouse-button field on the click packets and the
+    // LoadoutTab packet (loadout screen centre-column tab state, so
+    // the server can reject clicks on hidden sections). Client and
+    // server must both be 1.7.0.
+    private static final String VERSION = "11";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
         new ResourceLocation(TarkovTacz.MODID, "main"), () -> VERSION, VERSION::equals, VERSION::equals);
     private Net() {}
@@ -28,6 +34,8 @@ public final class Net {
         CHANNEL.registerMessage(id++, ItemSizesSync.class, ItemSizesSync::encode, ItemSizesSync::decode, ItemSizesSync::handle);
         CHANNEL.registerMessage(id++, LoadoutClick.class, LoadoutClick::encode, LoadoutClick::decode, LoadoutClick::handle);
         CHANNEL.registerMessage(id++, OpenLoadout.class, (m, b) -> {}, b -> new OpenLoadout(), OpenLoadout::handle);
+        CHANNEL.registerMessage(id++, CancelMedical.class, (m, b) -> {}, b -> new CancelMedical(), CancelMedical::handle);
+        CHANNEL.registerMessage(id++, LoadoutTab.class, LoadoutTab::encode, LoadoutTab::decode, LoadoutTab::handle);
     }
     public static void sendTypes(ServerPlayer p, String json) {
         if (json == null || json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
@@ -77,14 +85,14 @@ public final class Net {
         return true;
     }
     public static void clearPlayer(java.util.UUID uuid) { LAST_CLICK.remove(uuid); }
-    public record GridClick(int x, int y, boolean rotated, boolean shift) {
-        void encode(FriendlyByteBuf b) { b.writeVarInt(x); b.writeVarInt(y); b.writeBoolean(rotated); b.writeBoolean(shift); }
-        static GridClick decode(FriendlyByteBuf b) { return new GridClick(b.readVarInt(), b.readVarInt(), b.readBoolean(), b.readBoolean()); }
+    public record GridClick(int x, int y, boolean rotated, boolean shift, int button) {
+        void encode(FriendlyByteBuf b) { b.writeVarInt(x); b.writeVarInt(y); b.writeBoolean(rotated); b.writeBoolean(shift); b.writeVarInt(button); }
+        static GridClick decode(FriendlyByteBuf b) { return new GridClick(b.readVarInt(), b.readVarInt(), b.readBoolean(), b.readBoolean(), b.readVarInt()); }
         static void handle(GridClick m, java.util.function.Supplier<NetworkEvent.Context> ctx) {
             ctx.get().enqueueWork(() -> {
                 ServerPlayer p = ctx.get().getSender();
                 if (validSender(p, false) && clickAllowed(p) && p.containerMenu instanceof GridMenu menu)
-                    menu.handleGridClick(null, m.x(), m.y(), m.rotated(), m.shift());
+                    menu.handleGridClick(null, m.x(), m.y(), m.rotated(), m.shift(), m.button());
             });
             ctx.get().setPacketHandled(true);
         }
@@ -141,15 +149,32 @@ public final class Net {
         }
     }
     /** Loadout grid section click intent (server validates everything). */
-    public record LoadoutClick(int section, int x, int y, boolean rotated, boolean shift) {
-        void encode(FriendlyByteBuf b) { b.writeVarInt(section); b.writeVarInt(x); b.writeVarInt(y); b.writeBoolean(rotated); b.writeBoolean(shift); }
-        static LoadoutClick decode(FriendlyByteBuf b) { return new LoadoutClick(b.readVarInt(), b.readVarInt(), b.readVarInt(), b.readBoolean(), b.readBoolean()); }
+    public record LoadoutClick(int section, int x, int y, boolean rotated, boolean shift, int button) {
+        void encode(FriendlyByteBuf b) { b.writeVarInt(section); b.writeVarInt(x); b.writeVarInt(y); b.writeBoolean(rotated); b.writeBoolean(shift); b.writeVarInt(button); }
+        static LoadoutClick decode(FriendlyByteBuf b) { return new LoadoutClick(b.readVarInt(), b.readVarInt(), b.readVarInt(), b.readBoolean(), b.readBoolean(), b.readVarInt()); }
         static void handle(LoadoutClick m, java.util.function.Supplier<NetworkEvent.Context> ctx) {
             ctx.get().enqueueWork(() -> {
                 ServerPlayer p = ctx.get().getSender();
                 if (validSender(p, false) && clickAllowed(p)
                         && p.containerMenu instanceof com.nekoyukke.tarkovtacz.grid.LoadoutMenu menu)
-                    menu.handleSectionClick(m.section(), m.x(), m.y(), m.rotated(), m.shift());
+                    menu.handleSectionClick(m.section(), m.x(), m.y(), m.rotated(), m.shift(), m.button());
+            });
+            ctx.get().setPacketHandled(true);
+        }
+    }
+    /** Loadout screen centre-column tab switch (gear/stash/mail).
+     *  The server stores it on the menu and rejects section clicks
+     *  for hidden panels, so a modified client cannot click through
+     *  a tab it is not showing. */
+    public record LoadoutTab(int tab) {
+        void encode(FriendlyByteBuf b) { b.writeVarInt(tab); }
+        static LoadoutTab decode(FriendlyByteBuf b) { return new LoadoutTab(b.readVarInt()); }
+        static void handle(LoadoutTab m, java.util.function.Supplier<NetworkEvent.Context> ctx) {
+            ctx.get().enqueueWork(() -> {
+                ServerPlayer p = ctx.get().getSender();
+                if (validSender(p, false)
+                        && p.containerMenu instanceof com.nekoyukke.tarkovtacz.grid.LoadoutMenu menu)
+                    menu.setActiveTab(m.tab());
             });
             ctx.get().setPacketHandled(true);
         }
@@ -165,6 +190,16 @@ public final class Net {
             ctx.get().setPacketHandled(true);
         }
     }
+    /** Client pressed the medical-cancel key while treating. */
+    public record CancelMedical() {
+        static void handle(CancelMedical m, java.util.function.Supplier<NetworkEvent.Context> ctx) {
+            ctx.get().enqueueWork(() -> {
+                ServerPlayer p = ctx.get().getSender();
+                if (validSender(p, true)) com.nekoyukke.tarkovtacz.Events.cancelMedical(p);
+            });
+            ctx.get().setPacketHandled(true);
+        }
+    }
     public record MagCheck() {
         static void handle(MagCheck m, java.util.function.Supplier<NetworkEvent.Context> ctx) {
             ctx.get().enqueueWork(() -> { ServerPlayer p = ctx.get().getSender(); if (validSender(p, true)) TarkovTacz.magCheck(p); });
@@ -172,14 +207,14 @@ public final class Net {
         }
     }
 
-    public record ChestClick(int x, int y, boolean shift) {
-        void encode(FriendlyByteBuf b) { b.writeVarInt(x); b.writeVarInt(y); b.writeBoolean(shift); }
-        static ChestClick decode(FriendlyByteBuf b) { return new ChestClick(b.readVarInt(), b.readVarInt(), b.readBoolean()); }
+    public record ChestClick(int x, int y, boolean shift, int button) {
+        void encode(FriendlyByteBuf b) { b.writeVarInt(x); b.writeVarInt(y); b.writeBoolean(shift); b.writeVarInt(button); }
+        static ChestClick decode(FriendlyByteBuf b) { return new ChestClick(b.readVarInt(), b.readVarInt(), b.readBoolean(), b.readVarInt()); }
         static void handle(ChestClick m, java.util.function.Supplier<NetworkEvent.Context> ctx) {
             ctx.get().enqueueWork(() -> {
                 ServerPlayer p = ctx.get().getSender();
                 if (validSender(p, false) && clickAllowed(p) && p.containerMenu instanceof ChestGridMenu menu)
-                    menu.handleChestClick(m.x(), m.y(), m.shift());
+                    menu.handleChestClick(m.x(), m.y(), m.shift(), m.button());
             });
             ctx.get().setPacketHandled(true);
         }
@@ -228,6 +263,11 @@ public final class Net {
     public static volatile boolean clientEnableEquip = true;
     public static volatile boolean clientEnableGrid = true;
     public static volatile boolean clientEnableChestGrid = true;
+    public static volatile boolean clientEnableMedicalCancel = true;
+    public static volatile boolean clientEnableStash = true;
+    public static volatile boolean clientEnableMail = true;
+    public static volatile boolean clientOffhandAllowGuns = false;
+    public static volatile boolean clientEnableSiccCase = true;
     public static boolean useSyncedConfig() {
         return clientConfigSynced
             && net.minecraftforge.fml.loading.FMLEnvironment.dist.isClient();
@@ -311,6 +351,11 @@ public final class Net {
                     clientEnableEquip = (m.featureFlags() & 8) != 0;
                     clientEnableGrid = (m.featureFlags() & 16) != 0;
                     clientEnableChestGrid = (m.featureFlags() & 32) != 0;
+                    clientEnableMedicalCancel = (m.featureFlags() & 64) != 0;
+                    clientEnableStash = (m.featureFlags() & 128) != 0;
+                    clientEnableMail = (m.featureFlags() & 256) != 0;
+                    clientOffhandAllowGuns = (m.featureFlags() & 512) != 0;
+                    clientEnableSiccCase = (m.featureFlags() & 1024) != 0;
                     clientConfigSynced = true;
                 }
             });
